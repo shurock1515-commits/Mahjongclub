@@ -27,6 +27,12 @@ ${ids.map((id) => "insert into auth.users values('" + id + "','" + id + "@exampl
   await db.exec(
     readFileSync("supabase/migrations/20260602000000_reservations.sql", "utf8"),
   );
+  await db.exec(
+    readFileSync(
+      "supabase/migrations/20260603000000_notifications.sql",
+      "utf8",
+    ),
+  );
   await db.query("insert into club.bootstrap(email) values($1)", [
     ids[0] + "@example.org",
   ]);

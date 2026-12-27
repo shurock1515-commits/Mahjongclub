@@ -1,3 +1,4 @@
+import { Countdown, stageLabel, ProposalWarnings } from "./stages";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -17,7 +18,7 @@ import {
   Star,
   Crown,
   Settings,
-  LogIn,
+  Bell,
 } from "lucide-react";
 import { action, db, query, link, mail } from "./api";
 import { Art } from "./art";
@@ -72,6 +73,7 @@ function App() {
     [busy, setBusy] = useState(false),
     [page, setPage] = useState(query.has("event") ? 3 : 0),
     [id, setId] = useState(query.get("event") || ""),
+    [feedback, setFeedback] = useState(""),
     [modal, setModal] = useState(""),
     [draft, setDraft] = useState<any>({}),
     [token, setToken] = useState(""),
@@ -140,9 +142,18 @@ function App() {
   );
   const e =
     events.find((x) => x.id === id) ||
-    events.find((x) => x.date >= day) ||
+    events.find(
+      (x) =>
+        x.date >= day &&
+        [undefined, "booked", "issued", "confirmed"].includes(x.stage),
+    ) ||
+    events.find((x) => x.date >= day && x.stage !== "cancelled") ||
     events.at(-1);
   const planning = e?.stage === "plan",
+    issued = !!e && [undefined, "issued", "booked"].includes(e.stage),
+    formal = issued || e?.stage === "confirmed",
+    notices = room?.notices ?? [],
+    unread = notices.filter((n) => !n.read).length,
     plan = e?.plan,
     answer = plan?.answers[uid]?.answer;
   const mine = e?.replies[uid],
@@ -170,15 +181,60 @@ function App() {
     setMessage("");
     setModal("対局を共有");
   };
+  async function sendNotice(nid: string) {
+    if (!mail) return "メール未設定・送信なし";
+    try {
+      const { data, error } = await db!.functions.invoke("notify", {
+        body: { nid },
+      });
+      return error ? "メール送信結果を確認できません" : data.message;
+    } catch {
+      return "メール送信結果を確認できません";
+    }
+  }
   const save = (op: string, p: any, after?: () => void) =>
     run(async () => {
+      if (
+        room &&
+        !room.notices &&
+        [
+          "draft",
+          "plan",
+          "reserve",
+          "confirm",
+          "issue",
+          "change",
+          "cancel",
+          "seen",
+        ].includes(op)
+      )
+        throw Error("通知機能の追加マイグレーションが必要です");
       const r = await action(op, p);
       setRoom(r);
       setModal("");
-      if (["plan", "book", "revise"].includes(op)) {
-        setId(r.events[0].id);
-        go(0);
-        share();
+      if (
+        [
+          "draft",
+          "plan",
+          "reserve",
+          "confirm",
+          "issue",
+          "change",
+          "cancel",
+        ].includes(op)
+      ) {
+        setId(
+          ["issue", "reserve", "cancel"].includes(op) ? p.id : r.events[0].id,
+        );
+        go(5);
+        setFeedback(
+          r.createdNotice
+            ? "全員にアプリ内通知を登録しました。" +
+                (await sendNotice(r.createdNotice))
+            : op === "reserve"
+              ? "施設予約を登録しました。正式開催決定へ進んでください。"
+              : "仮日程を保存しました。",
+        );
       }
       after?.();
     });
@@ -267,7 +323,7 @@ function App() {
         ))}
     </section>
   );
-  const roster = planning ? (
+  const roster = !issued ? (
     responses
   ) : (
     <section>
@@ -330,10 +386,17 @@ function App() {
       </p>
       <p>
         <MapPin />
-        {planning ? "予約予定施設　" : "集合場所　"}
+        {e.facility && (
+          <>
+            {e.facility}
+            <br />
+          </>
+        )}
+        {formal || e.facility ? "集合場所　" : "施設　"}
         {e.place}
       </p>
-      {!planning && (
+      {e.notes && <p className="summary">{e.notes}</p>}
+      {formal && (
         <p>
           <Clock />
           集合時刻　{e.meeting ?? e.start}
@@ -352,7 +415,7 @@ function App() {
     >
       {events.map((x) => (
         <option key={x.id} value={x.id}>
-          {x.date}　{x.start}　{x.place}
+          {x.date}　{x.start}　{x.place} ・ {stageLabel(x)}
         </option>
       ))}
     </select>
@@ -364,41 +427,38 @@ function App() {
         <div className="info">
           <div className="caption">
             <Star fill="currentColor" />
-            {planning
-              ? "仮開催"
-              : e.date < day
-                ? "過去の対局"
-                : events.find((x) => x.date >= day) === e
-                  ? "次の対局"
-                  : "対局予定"}
+            {stageLabel(e)}
             {e.date === day && <em>本日</em>}
           </div>
           {details}
-          <button
-            className="gold"
-            onClick={() =>
-              mine?.name && !mine.arrival && day === e.date
-                ? save("arrive", { id: e.id })
-                : go(3)
-            }
-          >
-            {mine?.name && !mine.arrival && day === e.date ? (
-              <>
-                <MapPin />
-                到着を報告
-              </>
-            ) : (
-              <>
-                <PenLine />
-                {planning
-                  ? "参加予定書に回答"
-                  : mine?.name
-                    ? "宣誓書を確認"
-                    : "参加宣誓書に署名"}
-              </>
-            )}
-            <ChevronRight />
-          </button>
+          {formal && <Countdown event={e} />}
+          {(issued || planning) && (
+            <button
+              className="gold"
+              onClick={() =>
+                mine?.name && !mine.arrival && day === e.date
+                  ? save("arrive", { id: e.id })
+                  : go(3)
+              }
+            >
+              {mine?.name && !mine.arrival && day === e.date ? (
+                <>
+                  <MapPin />
+                  到着を報告
+                </>
+              ) : (
+                <>
+                  <PenLine />
+                  {planning
+                    ? "参加予定書に回答"
+                    : mine?.name
+                      ? "宣誓書を確認"
+                      : "参加宣誓書に署名"}
+                </>
+              )}
+              <ChevronRight />
+            </button>
+          )}
         </div>
         <div className="scene">
           <Art ids={signed.slice(num * 4, num * 4 + 4).map(index)} />
@@ -430,6 +490,8 @@ function App() {
   function edit(x: any, op = "plan") {
     setDraft({
       op,
+      facility: x.facility ?? x.plan?.place ?? x.place ?? "",
+      notes: x.notes ?? "",
       meeting: x.meeting ?? x.start,
       date: x.date,
       start: x.start,
@@ -438,17 +500,30 @@ function App() {
       id: x.id,
     });
     setModal(
-      op === "book"
-        ? "施設予約完了を登録"
-        : op === "revise"
-          ? "参加宣誓書を再発行"
-          : x.id
-            ? "仮開催を変更"
-            : "参加予定書を発行",
+      op === "confirm"
+        ? "正式開催決定"
+        : op === "change"
+          ? "開催内容の変更"
+          : "参加予定書を発行",
     );
   }
   const pledge =
-    e && planning ? (
+    e && !issued && !planning ? (
+      <>
+        {picker}
+        <section>
+          <h2>{stageLabel(e)}</h2>
+          {details}
+          {e.stage !== "cancelled" && (
+            <p>
+              {formal
+                ? "参加宣誓書の発行をお待ちください。"
+                : "正式開催は未決定です。"}
+            </p>
+          )}
+        </section>
+      </>
+    ) : e && planning ? (
       <>
         {picker}
         <section className="paper">
@@ -585,31 +660,87 @@ function App() {
         <button className="gold" onClick={() => go(2)}>
           日程候補から参加予定書を作成
         </button>
+        <button
+          onClick={() => edit({ date: day, start: "18:00", end: "22:00" })}
+        >
+          日時を直接指定する
+        </button>
+        {feedback && (
+          <p className="warnings" role="status">
+            {feedback}
+          </p>
+        )}
         {picker}
         {e && (
           <>
             {details}
-            <p>
-              {planning ? "予約前 ・ 回答受付中" : "予約済み ・ 宣誓書発行済み"}
-            </p>
-            {planning ? (
-              <>
-                <button className="gold" onClick={() => edit(e, "book")}>
-                  施設予約完了を登録
+            <p className="caption">{stageLabel(e)}</p>
+            <div className="controls">
+              {e.stage === "draft" && (
+                <button className="gold" onClick={() => edit(e)}>
+                  参加予定書を発行
                 </button>
-                <button onClick={() => edit(e)}>仮開催を変更</button>
-              </>
-            ) : (
-              <button onClick={() => edit(e, "revise")}>
-                日時・場所を変更
-              </button>
-            )}
+              )}
+              {planning && (
+                <>
+                  <button
+                    className="gold"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "施設予約が完了しましたか？ 回答受付を終了します。",
+                        )
+                      )
+                        save("reserve", { id: e.id });
+                    }}
+                  >
+                    施設予約完了を登録
+                  </button>
+                  <button onClick={() => edit(e)}>仮開催を変更</button>
+                </>
+              )}
+              {e.stage === "reserved" && (
+                <button className="gold" onClick={() => edit(e, "confirm")}>
+                  正式開催決定へ
+                </button>
+              )}
+              {e.stage === "confirmed" && (
+                <button
+                  className="gold"
+                  onClick={() => save("issue", { id: e.id })}
+                >
+                  参加宣誓書を発行
+                </button>
+              )}
+              {formal && (
+                <button onClick={() => edit(e, "change")}>
+                  日時・場所を変更
+                </button>
+              )}
+              {e.stage !== "cancelled" && (
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        e.date +
+                          " " +
+                          e.place +
+                          " の開催を中止し、全員に通知しますか？",
+                      )
+                    )
+                      save("cancel", { id: e.id });
+                  }}
+                >
+                  開催を中止
+                </button>
+              )}
+            </div>
             <button onClick={share}>共有</button>
           </>
         )}
       </section>
       {responses}
-      {e && !planning && roster}
+      {e && issued && roster}
       <section>
         {admin && db && (
           <>
@@ -635,7 +766,7 @@ function App() {
             {msg}
           </>
         )}
-        {admin && !planning && e && (
+        {admin && issued && e && (
           <>
             <h3>到着時刻の訂正</h3>
             {picker}
@@ -673,7 +804,7 @@ function App() {
   );
   const empty = (
     <section>
-      <h2>対局はまだありません</h2>
+      <h2>日程調整</h2>
       <button onClick={() => go(1)}>予定を入力する</button>
       {admin && <button onClick={() => go(2)}>日程を決める</button>}
     </section>
@@ -692,6 +823,16 @@ function App() {
             <i>中</i>卓集合！
           </button>
           <div className="row">
+            {me && (
+              <button
+                className="bell"
+                aria-label={"通知センター 未読" + unread + "件"}
+                onClick={() => go(6)}
+              >
+                <Bell />
+                {unread > 0 && <b>{unread}</b>}
+              </button>
+            )}
             {admin && <button onClick={() => go(5)}>管理</button>}
             {me && (
               <button
@@ -737,10 +878,58 @@ function App() {
             pledge || empty,
             settings,
             management,
+            <>
+              <section>
+                <div className="row">
+                  <h2>
+                    <Bell />
+                    通知センター
+                  </h2>
+                  <strong>未読 {unread}</strong>
+                </div>
+                {!!unread && (
+                  <button onClick={() => save("seen", { id: "all" })}>
+                    すべて既読にする
+                  </button>
+                )}
+                {!notices.length && <p>通知はまだありません。</p>}
+              </section>
+              {notices.map((n) => (
+                <section key={n.id} className={n.read ? "" : "unread"}>
+                  <div className="row">
+                    <h2>{n.title}</h2>
+                    <small>{n.read ? "既読" : "未読"}</small>
+                  </div>
+                  <p>{fmt(n.time)}</p>
+                  <p className="summary">{n.summary}</p>
+                  {!n.read && (
+                    <button onClick={() => save("seen", { id: n.id })}>
+                      既読にする
+                    </button>
+                  )}
+                  {events.some((x) => x.id === n.event) ? (
+                    <button
+                      onClick={() =>
+                        save("seen", { id: n.id }, () => {
+                          setId(n.event);
+                          go(3);
+                        })
+                      }
+                    >
+                      対局を開く
+                    </button>
+                  ) : (
+                    <small>変更前の内容です</small>
+                  )}
+                </section>
+              ))}
+            </>,
           ][page]
         )}
         <footer>
-          {!mail ? "対局案内メール未設定 ・ 共有文を利用できます" : "日本時間（JST）"}
+          {!mail
+            ? "対局案内メール未設定 ・ 共有文を利用できます"
+            : "日本時間（JST）"}
         </footer>
       </main>
       {room && (
@@ -771,45 +960,33 @@ function App() {
             </div>
             {modal === "対局を共有" && e ? (
               <>
-                <p>
-                  メールは自動送信されません。
-                  {planning
-                    ? "共有文を利用してください。"
-                    : !mail
-                      ? "メール未設定です。"
-                      : "不参加を除く全員が送信対象です。"}
-                </p>
                 <Copy
-                  value={
-                    room?.name +
-                    "\n" +
-                    e.date +
-                    " " +
-                    time(e) +
-                    " JST\n" +
-                    e.place +
-                    (planning
-                      ? "\n参加予定書 "
-                      : "\n集合時刻 " +
-                        (e.meeting ?? e.start) +
-                        "\n参加宣誓書 ") +
-                    link("event", e.id)
-                  }
+                  value={[
+                    room?.name,
+                    stageLabel(e),
+                    e.date + " " + time(e) + " JST",
+                    e.facility,
+                    e.place,
+                    formal ? "集合 " + (e.meeting ?? e.start) : "",
+                    e.notes,
+                    link("event", e.id),
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
                 />
-                {!planning && admin && mail && (
+                {admin && mail && notices.find((n) => n.event === e.id) && (
                   <button
                     onClick={() =>
-                      run(async () => {
-                        const { data, error } = await db!.functions.invoke(
-                          "notify",
-                          { body: { eid: e.id } },
-                        );
-                        if (error) throw error;
-                        setMessage(data.message);
-                      })
+                      run(async () =>
+                        setMessage(
+                          await sendNotice(
+                            notices.find((n) => n.event === e.id)!.id,
+                          ),
+                        ),
+                      )
                     }
                   >
-                    メール送信
+                    最新通知のメール送信
                   </button>
                 )}
                 <p>{msg}</p>
@@ -822,7 +999,13 @@ function App() {
                     setError("時間と場所をご確認ください");
                     return;
                   }
-                  save(draft.op, draft);
+                  const op =
+                    (ev.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                      "value",
+                    ) === "draft"
+                      ? "draft"
+                      : draft.op;
+                  save(op, draft);
                 }}
               >
                 {["date", "start", "end", "place"].map((k, i) => (
@@ -873,18 +1056,57 @@ function App() {
                     />
                   </label>
                 )}
-                {draft.op === "book" && (
-                  <label>
-                    <input type="checkbox" required />
-                    施設予約を完了しました。宣誓書を発行します。
-                  </label>
+                {draft.op === "plan" ? (
+                  <>
+                    <ProposalWarnings
+                      members={members}
+                      events={events}
+                      draft={draft}
+                    />
+                    {!draft.id ||
+                    events.find((x) => x.id === draft.id)?.stage === "draft" ? (
+                      <button value="draft">仮日程として保存</button>
+                    ) : (
+                      <p>回答を履歴に移し、新たに回答を受け付けます。</p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      施設名
+                      <input
+                        required
+                        maxLength={100}
+                        value={draft.facility}
+                        onChange={(ev) =>
+                          setDraft({ ...draft, facility: ev.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      補足事項
+                      <textarea
+                        maxLength={1000}
+                        value={draft.notes}
+                        onChange={(ev) =>
+                          setDraft({ ...draft, notes: ev.target.value })
+                        }
+                      />
+                    </label>
+                    {draft.op === "change" && (
+                      <p>
+                        以前の署名・到着は履歴に残ります。変更後に宣誓書を再発行してください。
+                      </p>
+                    )}
+                  </>
                 )}
-                {draft.op === "revise" &&
-                  "旧署名と到着報告を履歴に移し、全員に再署名を求めます。"}
-                {draft.id &&
-                  draft.op === "plan" &&
-                  "回答を履歴に移し、新たに回答を受け付けます。"}
-                <button className="gold">{modal}</button>
+                <button className="gold">
+                  {draft.op === "confirm"
+                    ? "開催を確定して全員に通知"
+                    : draft.op === "change"
+                      ? "変更して全員に通知"
+                      : modal}
+                </button>
               </form>
             )}
           </section>
@@ -1081,7 +1303,7 @@ function Candidates({
           <button
             onClick={() => edit({ date: from, start: "18:00", end: "22:00" })}
           >
-            日時を直接指定
+            日時を直接指定する
           </button>
         )}
       </section>

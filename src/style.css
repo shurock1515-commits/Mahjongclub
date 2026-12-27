@@ -213,7 +213,7 @@ p {
   font-weight: 600;
   margin: 6px 0;
 }
-.gold {
+button.gold {
   color: #382513;
   background: linear-gradient(#ffe592 0 9%, #ffcd5f 10% 88%, #eba637 89%);
   border: 2px solid #ffdf82;
@@ -568,5 +568,82 @@ section > button {
   }
   .info h1 {
     font-size: 20px;
+  }
+}
+.bell {
+  position: relative;
+  padding: 8px;
+}
+.bell b {
+  position: absolute;
+  right: -6px;
+  top: -8px;
+  border: 2px solid #102420;
+  border-radius: 12px;
+  background: #cc4336;
+  color: white;
+  font-size: 12px;
+  min-width: 21px;
+  padding: 1px;
+}
+.unread {
+  border-color: var(--gold);
+}
+.summary {
+  white-space: pre-wrap;
+}
+.countdown,
+.warnings {
+  background: #092b26;
+  padding: 12px;
+  margin: 12px 0;
+  border-left: 4px solid var(--gold);
+  color: var(--gold);
+  line-height: 1.65;
+}
+.countdown {
+  grid-column: 1/-1;
+  font-variant-numeric: tabular-nums;
+}
+.countdown b {
+  font-size: 18px;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.controls button {
+  margin-top: 0;
+}
+.overlay {
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 60px;
+}
+.overlay section {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .info p {
+    grid-column: 1/-1;
+  }
+  .scene canvas {
+    object-fit: fill;
+  }
+  .row h2 {
+    min-width: 0;
+  }
+}
+@media (max-width: 380px) {
+  header .logo {
+    font-size: 19px;
+    gap: 4px;
+  }
+  header .avatar {
+    width: 36px;
+  }
+  header .row {
+    gap: 5px;
   }
 }

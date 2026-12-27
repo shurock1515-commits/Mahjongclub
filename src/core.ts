@@ -10,7 +10,16 @@ export type Reply = {
   arrival?: string;
 };
 export type Match = {
-  stage?: "plan" | "booked";
+  stage?:
+    | "draft"
+    | "plan"
+    | "reserved"
+    | "confirmed"
+    | "issued"
+    | "booked"
+    | "cancelled";
+  facility?: string;
+  notes?: string;
   meeting?: string;
   plan?: {
     date: string;
@@ -28,6 +37,14 @@ export type Match = {
   history: string[];
 };
 export type Room = {
+  notices?: {
+    id: string;
+    event: string;
+    title: string;
+    summary: string;
+    time: string;
+    read: string | null;
+  }[];
   id: string;
   name: string;
   admin: string;
@@ -105,4 +122,43 @@ export function rank(members: Member[], from: string, to: string, len: number) {
     }
   }
   return results.sort((a, b) => b.count - a.count);
+}
+
+export function conflicts(
+  members: Member[],
+  events: Match[],
+  d: Pick<Match, "id" | "date" | "start" | "end">,
+) {
+  const unavailable: string[] = [],
+    unknown: string[] = [],
+    overlap = new Set<string>();
+  const other = events.filter(
+    (x) =>
+      x.id !== d.id &&
+      x.stage !== "cancelled" &&
+      x.date === d.date &&
+      x.start < d.end &&
+      x.end > d.start,
+  );
+  for (const m of members) {
+    const slots = m.days[d.date];
+    if (!slots) unknown.push(m.name);
+    else if (!slots.some(([a, b]) => a <= d.start && b >= d.end))
+      unavailable.push(m.name);
+    if (
+      other.some(
+        (x) =>
+          x.replies[m.id]?.name ||
+          (!x.replies[m.id]?.no &&
+            x.plan?.answers[m.id]?.answer === "参加予定"),
+      )
+    )
+      overlap.add(m.name);
+  }
+  return [
+    unknown.length ? "未回答　" + unknown.join("、") : "",
+    unavailable.length ? "参加可能時間外　" + unavailable.join("、") : "",
+    other.length ? "重複する対局　" + other.map((x) => x.place).join("、") : "",
+    overlap.size ? "参加予定が重複　" + [...overlap].join("、") : "",
+  ].filter(Boolean);
 }

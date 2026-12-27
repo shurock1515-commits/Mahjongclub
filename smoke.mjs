@@ -71,11 +71,18 @@ try {
     await m.getByRole("button", { name: "管理", exact: true }).count(),
     0,
   );
+  await a.setViewportSize({ width: 375, height: 812 });
+  await click(a, "日時を直接指定する");
+  await a
+    .locator(".warnings")
+    .getByText(/未回答/)
+    .waitFor();
+  await click(a, "閉じる");
   await click(a, "日程候補");
-  await click(a, "日時を直接指定");
+  await click(a, "日時を直接指定する");
   await a.fill(".overlay input[type=text]", "施設");
   await a.click(".overlay .gold");
-  await click(a, "閉じる");
+  await a.getByText(/登録しました。メール未設定/).waitFor();
   await click(m, "参加予定書に回答");
   await click(m, "保留");
   await m.getByText("参加者 保留").waitFor();
@@ -86,12 +93,24 @@ try {
     .filter({ hasText: "参加者" })
     .filter({ hasText: "参加予定" })
     .waitFor();
+  a.once("dialog", (d) => d.accept());
   await click(a, "施設予約完了を登録");
+  await click(a, "正式開催決定へ");
   await a.locator(".overlay input[type=time]").last().fill("17:45");
-  await a.check(".overlay input[type=checkbox]");
-  await a.click(".overlay .gold");
-  await click(a, "閉じる");
+  await a.getByLabel("集合場所").fill("東口");
+  await a.getByLabel("補足事項").fill("受付前で集合");
+  assert(await a.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await click(a, "開催を確定して全員に通知");
   await m.getByText("集合時刻　17:45").first().waitFor();
+  assert.equal(await m.locator("[type=checkbox]").count(), 0);
+  await click(a, "参加宣誓書を発行");
+  await click(m, "通知センター 未読3件");
+  await m.screenshot({ path: "/tmp/center.png" });
+  await click(m, "すべて既読にする");
+  const second = await open(1);
+  await click(second, "通知センター 未読0件");
+  await second.close();
+  await click(m, "対局を開く");
   await m.check("[type=checkbox]");
   await m.fill("[name=name]", "参加者");
   await click(m, "署名して参加する");
@@ -99,6 +118,8 @@ try {
   await m.locator(".person").filter({ hasText: "到着" }).waitFor();
   await a.locator(".person").filter({ hasText: "到着" }).waitFor();
   assert(await m.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await m.waitForSelector(".countdown");
+  await m.screenshot({ path: "/tmp/home.png" });
   console.log("管理者・参加者の画面同期と到着を確認");
 } finally {
   await browser.close();

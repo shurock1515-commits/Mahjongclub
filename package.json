@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs mail.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build"
   },

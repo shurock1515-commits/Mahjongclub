@@ -35,10 +35,10 @@ Deno.serve(async (req) => {
     if (accessError || room?.admin !== user.id) return reply("管理者専用です");
     if (!env("RESEND_API_KEY") || !env("MAIL_FROM") || !env("APP_URL"))
       return reply("メール未設定。共有文をご利用ください");
-    const { eid } = await req.json();
-    const { data, error } = await db.rpc("reserve_mail", {
+    const { nid } = await req.json();
+    const { data, error } = await db.rpc("reserve_notice_mail", {
       actor: user.id,
-      eid,
+      nid,
     });
     if (error) throw error;
     if (!data.length)
@@ -50,29 +50,19 @@ Deno.serve(async (req) => {
         headers: {
           Authorization: "Bearer " + env("RESEND_API_KEY"),
           "Content-Type": "application/json",
-          "Idempotency-Key": eid + "-" + mid,
+          "Idempotency-Key": nid + "-" + mid,
         },
         body: JSON.stringify({
           from: env("MAIL_FROM"),
           to: recipient,
-          subject: "卓集合！ 対局のお知らせ",
-          text:
-            e.date +
-            " " +
-            e.start +
-            "〜" +
-            e.end +
-            " JST\n" +
-            e.place +
-            "\n集合時刻 " +
-            (e.meeting ?? e.start) +
-            "\n参加宣誓書 " +
-            env("APP_URL") +
-            "?event=" +
-            eid,
+          subject: "卓集合！ " + e.title,
+          text: [e.title, e.summary, env("APP_URL") + "?event=" + e.event].join(
+            "\n",
+          ),
         }),
-      });
-      if (res.ok) count++;
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null);
+      if (res?.ok) count++;
       await new Promise((r) => setTimeout(r, 600));
     }
     return reply(
@@ -80,7 +70,9 @@ Deno.serve(async (req) => {
         count +
         "/" +
         data.length +
-        " 件。失敗分は共有文をご利用ください",
+        " 件。失敗・未確認 " +
+        (data.length - count) +
+        " 件",
     );
   } catch {
     return reply("送信結果を確認できません。共有文をご利用ください");

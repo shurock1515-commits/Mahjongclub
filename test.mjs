@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
-import { merge, rank, late, today, plus, stamp } from "./src/core.ts";
+import {
+  conflicts,
+  merge,
+  rank,
+  late,
+  today,
+  plus,
+  stamp,
+} from "./src/core.ts";
 test("共通時間と人数順", () => {
   const d = today(),
     t = plus(d, 1);
@@ -40,7 +48,11 @@ test("共通時間と人数順", () => {
 });
 test("ルーム分離・招待失効・署名更新・メール重複排除", async () => {
   const { db, ids, act, beforeMigration } = await fixture();
-  assert.deepEqual(await act(3, "read"), beforeMigration);
+  assert.deepEqual(await act(3, "read"), {
+    ...beforeMigration,
+    notices: [],
+    createdNotice: null,
+  });
   await assert.rejects(
     act(1, "sign", {
       id: beforeMigration.events[0].id,
@@ -58,6 +70,16 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
   await db.exec("reset role;update auth.users set email_confirmed_at=now()");
   assert.equal(await act(0, "eligible"), true);
   await act(0, "create", { room: "A", name });
+  const solo = await act(0, "draft", {
+    date: today(),
+    start: "01:00",
+    end: "02:00",
+    place: "solo",
+  });
+  assert.equal(solo.events[0].stage, "draft");
+  assert.equal(solo.notices.length, 0);
+  const published = await act(0, "plan", solo.events[0]);
+  assert.equal(published.notices.length, 1);
   const token = await act(0, "invite");
   await act(1, "join", { token, name });
   await act(0, "revoke");
@@ -86,9 +108,29 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
     assert(!answers[ids[0]]);
   }
   const booking = { ...event, id: plan.id, meeting: "09:45", place: "正面" };
-  await assert.rejects(act(1, "book", booking));
-  await assert.rejects(act(0, "book", { ...booking, meeting: "11:00" }));
-  const booked = (await act(0, "book", booking)).events[0];
+  booking.facility = "雀荘";
+  await assert.rejects(act(0, "confirm", booking));
+  await assert.rejects(act(1, "reserve", booking));
+  assert.equal((await act(0, "reserve", booking)).events[0].stage, "reserved");
+  await assert.rejects(act(0, "issue", booking));
+  await assert.rejects(act(0, "confirm", { ...booking, meeting: "11:00" }));
+  const confirmed = await act(0, "confirm", booking);
+  assert.equal(confirmed.events[0].stage, "confirmed");
+  const key = confirmed.events[0].id;
+  await assert.rejects(act(1, "sign", { id: key, name, checked: true }));
+  await assert.rejects(act(1, "issue", { id: key }));
+  const issued = await act(0, "issue", { id: key });
+  const booked = issued.events[0];
+  await assert.rejects(act(0, "issue", { id: key }));
+  const inbox = (await act(1, "read")).notices;
+  assert.deepEqual(
+    inbox.map((n) => n.title),
+    ["参加宣誓書の発行", "正式開催決定", "参加予定書の発行"],
+  );
+  await act(1, "seen", { id: inbox[0].id, member: ids[0] });
+  assert((await act(1, "read")).notices[0].read);
+  assert(!(await act(0, "read")).notices[0].read);
+  assert.equal((await act(3, "read")).notices.length, 0);
   assert.deepEqual(booked.replies, {});
   assert.equal(booked.plan.place, "A");
   assert.equal(booked.plan.answers[ids[1]].answer, "参加予定");
@@ -118,21 +160,27 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
   ])
     assert.equal(
       (
-        await db.query("select * from public.reserve_mail($1,$2)", [
+        await db.query("select * from public.reserve_notice_mail($1,$2)", [
           ids[user],
-          id,
+          issued.createdNotice,
         ])
       ).rows.length,
       count,
     );
   assert.deepEqual(
-    (await act(0, "revise", { ...booking, id, place: "B" })).events[0].replies,
+    (await act(0, "change", { ...booking, id, place: "B" })).events[0].replies,
     {},
   );
   await assert.rejects(act(1, "sign", { id, name, checked: true }));
   const revised = (await act(1, "read")).events[0];
   assert.deepEqual(revised.plan, booked.plan);
+  assert.equal((await act(1, "read")).notices[0].title, "開催日時・場所の変更");
+  await act(0, "issue", { id: revised.id });
   await act(1, "sign", { id: revised.id, name, checked: true });
+  await assert.rejects(act(1, "cancel", { id: revised.id }));
+  await act(0, "cancel", { id: revised.id });
+  assert.equal((await act(1, "read")).notices[0].title, "開催中止");
+  await assert.rejects(act(1, "arrive", { id: revised.id }));
   await db.exec("reset role");
   assert.equal(
     (
@@ -144,4 +192,34 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
     name,
   );
   await db.close();
+});
+test("直接指定の時間外・未回答・対局重複の区別", () => {
+  const date = today();
+  const members = [
+    { id: "1", name: "東", days: { [date]: [["09:00", "10:00"]] } },
+    { id: "2", name: "南", days: {} },
+  ];
+  const other = {
+    id: "x",
+    date,
+    start: "12:00",
+    end: "14:00",
+    place: "別卓",
+    replies: { 1: { name: "東" } },
+  };
+  const proposal = { date, start: "10:00", end: "13:00" };
+  assert.deepEqual(conflicts(members, [other], proposal), [
+    "未回答　南",
+    "参加可能時間外　東",
+    "重複する対局　別卓",
+    "参加予定が重複　東",
+  ]);
+  assert.equal(
+    conflicts(members, [other], { ...proposal, end: "12:00" }).length,
+    2,
+  );
+  assert.equal(
+    conflicts(members, [{ ...other, stage: "cancelled" }], proposal).length,
+    2,
+  );
 });
