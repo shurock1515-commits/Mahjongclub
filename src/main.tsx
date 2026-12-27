@@ -1,0 +1,936 @@
+import { useState, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  House,
+  CalendarDays,
+  ChartNoAxesColumn,
+  ScrollText,
+  Users,
+  Clock,
+  MapPin,
+  ChevronRight,
+  ChevronLeft,
+  PenLine,
+  Check,
+  Share2,
+  CalendarCheck,
+  Star,
+  Crown,
+  Settings,
+  LogIn,
+} from "lucide-react";
+import { action, db, query, link, mail } from "./api";
+import { Art } from "./art";
+import {
+  today,
+  label,
+  plus,
+  rank,
+  merge,
+  late,
+  stamp,
+  type Room,
+  type Match,
+} from "./core";
+import "./style.css";
+const tabs = ["ホーム", "カレンダー", "日程候補", "確約書", "メンバー"];
+const icons = [House, CalendarDays, ChartNoAxesColumn, ScrollText, Users];
+const fmt = (t: string) =>
+  new Date(t).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
+const time = (e: Match) => e.start + " 〜 " + e.end;
+const full = [["00:00", "24:00"]];
+function Copy({ value }: { value: string }) {
+  const [msg, set] = useState("");
+  return (
+    <>
+      <textarea
+        readOnly
+        onClick={(e) => e.currentTarget.select()}
+        value={value}
+      />
+      <button
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            set("コピーしました");
+          } catch {
+            set("上の文を選択してコピーしてください");
+          }
+        }}
+      >
+        コピー
+      </button>{" "}
+      {msg}
+    </>
+  );
+}
+function App() {
+  const [uid, setUid] = useState(db ? "" : "0"),
+    [room, setRoom] = useState<Room | null>(),
+    [err, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [page, setPage] = useState(query.has("event") ? 3 : 0),
+    [id, setId] = useState(query.get("event") || ""),
+    [modal, setModal] = useState(""),
+    [draft, setDraft] = useState<any>({}),
+    [token, setToken] = useState(""),
+    [msg, setMessage] = useState(""),
+    [day, setDay] = useState(today());
+  function go(n: number) {
+    setPage(n);
+    setModal("");
+    setError("");
+    window.scrollTo(0, 0);
+  }
+  async function run(fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e: any) {
+      setError("エラー　" + e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!db) {
+      run(async () => setRoom(await action("read")));
+      return;
+    }
+    const { data } = db.auth.onAuthStateChange((event, s) => {
+      setUid(s?.user.id || "");
+      if (!s) setRoom(null);
+      if (event === "SIGNED_OUT") location.replace(location.pathname);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+  useEffect(() => {
+    if (!db) {
+      const timer = setInterval(() => setDay(today()), 20000);
+      return () => clearInterval(timer);
+    }
+    if (!uid) return;
+    let active = true;
+    async function refresh() {
+      try {
+        const r = await action("read");
+        if (active) setRoom(r);
+      } catch (e: any) {
+        if (active) setError("接続エラー " + e.message);
+      }
+    }
+    if (!busy) refresh();
+    const t = setInterval(() => {
+      if (!busy) refresh();
+      setDay(today());
+    }, 20000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [uid, busy]);
+  const members = room?.members || [],
+    me = members.find((x) => x.id === uid),
+    admin = room?.admin === uid;
+  const events = [...(room?.events || [])].sort((a, b) =>
+    (a.date + a.start).localeCompare(b.date + b.start),
+  );
+  const e =
+    events.find((x) => x.id === id) ||
+    events.find((x) => x.date >= day) ||
+    events.at(-1);
+  const mine = e?.replies[uid],
+    signed = members.filter((x) => e?.replies[x.id]?.name);
+  const index = (m: typeof me) => members.indexOf(m!);
+  const [table, setTable] = useState(0);
+  const tables = Math.max(1, Math.ceil(signed.length / 4)),
+    num = Math.min(table, tables - 1);
+  const share = () => {
+    setMessage("");
+    setModal("対局を共有");
+  };
+  const save = (op: string, p: any, after?: () => void) =>
+    run(async () => {
+      const r = await action(op, p);
+      setRoom(r);
+      setModal("");
+      if (op === "event") {
+        setId(r.events[0].id);
+        go(0);
+        share();
+      }
+      after?.();
+    });
+  const nameInput = (
+    <input name="name" required maxLength={24} placeholder="表示名" />
+  );
+  const login = !uid ? (
+    <form
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        const email = String(new FormData(ev.currentTarget).get("email"));
+        run(async () => {
+          const { error } = await db!.auth.signInWithOtp({
+            email,
+            options: { emailRedirectTo: location.href.split("#")[0] },
+          });
+          if (error) throw error;
+          setMessage("メールのログインリンクを開いてください");
+        });
+      }}
+    >
+      <h2>メールでログイン</h2>
+      <input name="email" required type="email" placeholder="メールアドレス" />
+      <button className="gold">ログインリンクを送る</button>
+      {msg}
+    </form>
+  ) : (
+    <form
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        save(
+          query.has("invite") ? "join" : "create",
+          {
+            ...Object.fromEntries(new FormData(ev.currentTarget)),
+            token: query.get("invite"),
+          },
+          () => history.replaceState(null, "", location.pathname),
+        );
+      }}
+    >
+      <h2>
+        {query.has("invite") ? "招待されたサークルに参加" : "サークルを作成"}
+      </h2>
+      {!query.has("invite") && (
+        <>
+          <p>参加する方は招待リンクを開いてください。</p>
+          <input name="room" placeholder="サークル名" maxLength={40} required />
+        </>
+      )}
+      {nameInput}
+      <button className="gold">決定</button>
+    </form>
+  );
+  const roster = (
+    <section>
+      <div className="row">
+        <h2>
+          <Users />
+          集合状況
+        </h2>
+        <b className="count">
+          署名済み　<strong>{signed.length}</strong> / {members.length} 人
+        </b>
+      </div>
+      <div className="track">
+        {members.map((m, i) => (
+          <i key={m.id} className={i < signed.length ? "filled" : ""} />
+        ))}
+      </div>
+      <div className="grid">
+        {members.map((m, i) => {
+          const r = e?.replies[m.id];
+          return (
+            <div className="person" key={m.id}>
+              <Art avatar ids={[i]} />
+              <div>
+                <b>
+                  {m.name} {m === me && <small>あなた</small>}
+                </b>
+                {r?.arrival && (
+                  <div>
+                    {fmt(r.arrival).split(" ")[1]}　{late(e!, r.arrival)}分遅刻
+                  </div>
+                )}
+              </div>
+              <span className={r?.name ? "yes" : "pending"}>
+                {r?.name ? (
+                  <>
+                    <Check />
+                    {r.arrival ? "到着" : "署名済み"}
+                  </>
+                ) : r?.no ? (
+                  "不参加"
+                ) : (
+                  "未署名"
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+  const details = e && (
+    <>
+      <h1>{label(e.date)}</h1>
+      <p>
+        <Clock />
+        {time(e)}
+      </p>
+      <p>
+        <MapPin />
+        {e.place}
+      </p>
+    </>
+  );
+  const picker = events.length > 1 && (
+    <select
+      aria-label="対局を選択"
+      value={e?.id}
+      onChange={(ev) => {
+        setId(ev.target.value);
+        setTable(0);
+      }}
+    >
+      {events.map((x) => (
+        <option key={x.id} value={x.id}>
+          {x.date}　{x.start}　{x.place}
+        </option>
+      ))}
+    </select>
+  );
+  const home = e && (
+    <>
+      {picker}
+      <section className="hero">
+        <div className="info">
+          <div className="caption">
+            <Star fill="currentColor" />
+            {e.date < day
+              ? "過去の対局"
+              : events.find((x) => x.date >= day) === e
+                ? "次の対局"
+                : "対局予定"}
+            {e.date === day && <em>本日</em>}
+          </div>
+          {details}
+          <button
+            className="gold"
+            onClick={() =>
+              mine?.name && !mine.arrival && day === e.date
+                ? save("arrive", { id: e.id })
+                : go(3)
+            }
+          >
+            {mine?.name && !mine.arrival && day === e.date ? (
+              <>
+                <MapPin />
+                到着を報告
+              </>
+            ) : (
+              <>
+                <PenLine />
+                {mine?.name ? "確約書を確認" : "参加確約書に署名"}
+              </>
+            )}
+            <ChevronRight />
+          </button>
+        </div>
+        <div className="scene">
+          <Art ids={signed.slice(num * 4, num * 4 + 4).map(index)} />
+          <button
+            className="badge"
+            disabled={tables === 1}
+            onClick={() => setTable((num + 1) % tables)}
+          >
+            第 {num + 1} 卓　{Math.min(4, signed.length - num * 4)} / 4 人{" "}
+            {tables > 1 ? "▶" : ""}
+          </button>
+        </div>
+      </section>
+      {roster}
+      <div className="row actions">
+        <button onClick={share}>
+          <Share2 />
+          共有
+        </button>
+        {admin && (
+          <button onClick={() => edit(e)}>
+            <Settings />
+            対局を変更
+          </button>
+        )}
+      </div>
+    </>
+  );
+  function edit(x: any) {
+    setDraft({
+      date: x.date,
+      start: x.start,
+      end: x.end,
+      place: x.place || "",
+      id: x.id,
+    });
+    setModal(x.id ? "対局を変更" : "対局を確定");
+  }
+  const pledge = e && (
+    <>
+      {picker}
+      <section className="paper">
+        <h2>
+          <ScrollText />
+          参加確約書
+        </h2>
+        {details}
+        <hr />
+        <p>参加者　{me?.name}</p>
+        <p>サークル内の参加意思の確認です。法的な契約ではありません。</p>
+        {mine?.name ? (
+          <>
+            <h2>署名済み　{mine.name}</h2>
+            {fmt(mine.time!)}
+            {mine.arrival ? (
+              <p>到着　{fmt(mine.arrival)}</p>
+            ) : (
+              day === e.date && (
+                <button
+                  className="gold"
+                  onClick={() => save("arrive", { id: e.id })}
+                >
+                  到着を報告
+                </button>
+              )
+            )}
+          </>
+        ) : (
+          <form
+            key={e.id}
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              save(
+                "sign",
+                {
+                  id: e.id,
+                  name: String(
+                    new FormData(ev.currentTarget).get("name"),
+                  ).trim(),
+                  checked: true,
+                },
+                () => go(0),
+              );
+            }}
+          >
+            {mine?.no && <b>現在は不参加です</b>}
+            <label>
+              <input type="checkbox" required />
+              上記の日時・場所を確認し、参加します
+            </label>
+            <input
+              name="name"
+              placeholder="署名（氏名を入力）"
+              pattern=".*\S.*"
+              maxLength={50}
+              required
+            />
+            <button className="gold">署名して参加する</button>
+          </form>
+        )}
+        {!mine?.arrival && !mine?.no && (
+          <button onClick={() => save("no", { id: e.id })}>不参加にする</button>
+        )}
+      </section>
+      {roster}
+    </>
+  );
+  const settings = (
+    <section>
+      <h2>
+        <Users />
+        {room?.name}
+      </h2>
+      {members.map((m, i) => (
+        <div className="person" key={i}>
+          <Art avatar ids={[i]} />
+          {m.name}
+          {m === me && "（あなた）"}
+          {m.id === room?.admin && (
+            <span>
+              <Crown />
+              管理者
+            </span>
+          )}
+        </div>
+      ))}
+      {admin && db && (
+        <>
+          <h3>招待リンク</h3>
+          <p>再発行すると古いリンクは失効します。</p>
+          {token && <Copy value={token} />}
+          <div className="row">
+            {["invite", "revoke"].map((op, i) => (
+              <button
+                key={op}
+                onClick={() =>
+                  run(async () => {
+                    const t = await action(op);
+                    setToken(t ? link("invite", t) : "");
+                    setMessage(t ? "" : "招待を失効しました");
+                  })
+                }
+              >
+                {i ? "失効" : "発行"}
+              </button>
+            ))}
+          </div>
+          {msg}
+        </>
+      )}
+      {admin && e && (
+        <>
+          <h3>到着時刻の訂正</h3>
+          {picker}
+          {signed.map((m) => (
+            <form
+              key={m.id}
+              className="row"
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                save("fix", {
+                  id: e.id,
+                  member: m.id,
+                  arrival: stamp(
+                    e.date,
+                    String(new FormData(ev.currentTarget).get("time")),
+                  ),
+                });
+              }}
+            >
+              {m.name}
+              <input type="time" name="time" required />
+              <button>訂正</button>
+            </form>
+          ))}
+          <h3>訂正履歴</h3>
+          {e.history.map((h, i) => (
+            <p key={i}>
+              {members.reduce((s, m) => s.replaceAll(m.id, m.name), h)}
+            </p>
+          ))}
+        </>
+      )}
+      {db ? (
+        <button onClick={() => db!.auth.signOut()}>ログアウト</button>
+      ) : (
+        <button
+          onClick={() => {
+            if (confirm("デモを初期状態に戻しますか？")) {
+              localStorage.removeItem("clubDemo");
+              location.replace(location.pathname);
+            }
+          }}
+        >
+          デモをリセット
+        </button>
+      )}
+    </section>
+  );
+  const empty = (
+    <section>
+      <h2>対局はまだありません</h2>
+      <button onClick={() => go(1)}>予定を入力する</button>
+      {admin && <button onClick={() => go(2)}>日程を決める</button>}
+    </section>
+  );
+  return (
+    <>
+      <header>
+        <div className="row">
+          <button
+            className="logo"
+            onClick={() => {
+              setId("");
+              go(0);
+            }}
+          >
+            <i>中</i>卓集合！
+          </button>
+          <div className="row">
+            {!db && <small>デモモード</small>}
+            {me && (
+              <button
+                aria-label="メンバー設定"
+                className="avatar"
+                onClick={() => go(4)}
+              >
+                <Art avatar ids={[index(me)]} />
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+      <main>
+        {room && (
+          <div className="row sub">
+            <b>
+              <Users />
+              {room.name}
+            </b>
+            <span>{label(day)} ・ JST</span>
+          </div>
+        )}
+        {id && room && !events.some((x) => x.id === id) && (
+          <p>
+            指定の対局は変更済みか、存在しません。表示中の日時をご確認ください。
+          </p>
+        )}
+        {room === undefined ? (
+          "読み込み中…"
+        ) : !room ? (
+          <section>
+            {login}
+            {uid && (
+              <button onClick={() => db!.auth.signOut()}>ログアウト</button>
+            )}
+          </section>
+        ) : (
+          [
+            home || empty,
+            <Calendar me={me!} save={save} />,
+            <Candidates members={members} edit={edit} admin={admin} />,
+            pledge || empty,
+            settings,
+          ][page]
+        )}
+        <footer>
+          {!db
+            ? "デモ専用・この端末に保存 ｜ Supabase 未接続 ・ メール未設定"
+            : !mail
+              ? "メール未設定 ・ 共有文を利用できます"
+              : "日本時間（JST）"}
+        </footer>
+      </main>
+      {room && (
+        <nav>
+          <div>
+            {tabs.map((t, i) => {
+              const Icon = icons[i];
+              return (
+                <button
+                  key={t}
+                  className={i === page ? "active" : ""}
+                  onClick={() => go(i)}
+                >
+                  <Icon />
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+      {modal && (
+        <div className="overlay">
+          <section>
+            <div className="row">
+              <h2>{modal}</h2>
+              <button onClick={() => setModal("")}>閉じる</button>
+            </div>
+            {modal === "対局を共有" && e ? (
+              <>
+                <p>
+                  メールは自動送信されません。
+                  {!db
+                    ? "デモではリンク共有・送信はできません。"
+                    : !mail
+                      ? "メール未設定です。"
+                      : "不参加を除く全員が送信対象です。"}
+                </p>
+                <Copy
+                  value={
+                    room?.name +
+                    "\n" +
+                    e.date +
+                    " " +
+                    time(e) +
+                    " JST\n" +
+                    e.place +
+                    "\n参加確約書 " +
+                    (db ? link("event", e.id) : "（デモ）")
+                  }
+                />
+                {db && admin && mail && (
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        const { data, error } = await db!.functions.invoke(
+                          "notify",
+                          { body: { eid: e.id } },
+                        );
+                        if (error) throw error;
+                        setMessage(data.message);
+                      })
+                    }
+                  >
+                    メール送信
+                  </button>
+                )}
+                <p>{msg}</p>
+              </>
+            ) : (
+              <form
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  if (draft.start >= draft.end || !draft.place.trim()) {
+                    setError("時間と場所をご確認ください");
+                    return;
+                  }
+                  save("event", draft);
+                }}
+              >
+                {["date", "start", "end", "place"].map((k, i) => (
+                  <label key={k}>
+                    {["開催日", "集合", "終了", "場所"][i]}
+                    <input
+                      required
+                      maxLength={100}
+                      min={i === 0 ? day : undefined}
+                      type={
+                        [
+                          "date",
+                          "time",
+                          draft.end === "24:00" ? "text" : "time",
+                          "text",
+                        ][i]
+                      }
+                      pattern={
+                        i === 2
+                          ? "([01][0-9]|2[0-3]):[0-5][0-9]|24:00"
+                          : undefined
+                      }
+                      value={draft[k]}
+                      onChange={(ev) =>
+                        setDraft({ ...draft, [k]: ev.target.value })
+                      }
+                    />
+                  </label>
+                ))}
+                {draft.id && "変更すると署名と到着報告がリセットされます。"}
+                <button className="gold">{modal}</button>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+      {busy && <div className="busy">通信中…</div>}
+      {err && (
+        <button className="error" onClick={() => setError("")}>
+          {err} ×
+        </button>
+      )}
+    </>
+  );
+}
+function Calendar({
+  me,
+  save,
+}: {
+  me: Room["members"][number];
+  save: Function;
+}) {
+  const [date, setDate] = useState(today()),
+    [slots, setSlots] = useState<string[][] | null>(me.days[date] || null),
+    [error, setError] = useState("");
+  const first = date.slice(0, 8) + "01",
+    next = plus(first, 32).slice(0, 8) + "01";
+  function select(d: string) {
+    setDate(d);
+    setSlots(me.days[d] || null);
+    setError("");
+  }
+  const kind = (s?: string[][] | null) =>
+    !s ? 0 : !s.length ? 1 : JSON.stringify(s) === JSON.stringify(full) ? 2 : 3;
+  return (
+    <section>
+      <h2>
+        <CalendarDays />
+        マイカレンダー
+      </h2>
+      <div className="row">
+        <button onClick={() => select(plus(first, -1))}>
+          <ChevronLeft />
+        </button>
+        {date.slice(0, 4)}年 {Number(date.slice(5, 7))}月
+        <button onClick={() => select(next)}>
+          <ChevronRight />
+        </button>
+      </div>
+      <div className="calendar">
+        {[..."日月火水木金土"].map((v) => (
+          <b key={v}>{v}</b>
+        ))}
+        {Array.from({ length: new Date(first).getUTCDay() }, (_, i) => (
+          <div key={i} />
+        ))}
+        {Array.from({ length: Number(plus(next, -1).slice(8)) }, (_, i) => {
+          const d = plus(first, i),
+            k = kind(me.days[d]);
+          return (
+            <button
+              key={d}
+              className={date === d ? "active" : ""}
+              onClick={() => select(d)}
+            >
+              {i + 1}
+              <b className={"k" + k}>{["−", "×", "○", "△"][k]}</b>
+            </button>
+          );
+        })}
+      </div>
+      <h3>{label(date)} の予定</h3>
+      <div className="choices">
+        {["− 未回答", "× 終日不可", "○ 終日可能", "△ 時間指定"].map((s, i) => (
+          <button
+            className={kind(slots) === i ? "active" : ""}
+            key={i}
+            onClick={() => {
+              setError("");
+              setSlots([null, [], full, [["18:00", "22:00"]]][i]);
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {kind(slots) === 3 && (
+        <>
+          {slots!.map((x, i) => (
+            <div className="row" key={i}>
+              {x.map((v, j) => (
+                <input
+                  key={j}
+                  aria-label={j ? "終了" : "開始"}
+                  type="time"
+                  value={v}
+                  onChange={(ev) => {
+                    setError("");
+                    const a = structuredClone(slots!);
+                    a[i][j] = ev.target.value;
+                    setSlots(a);
+                  }}
+                />
+              ))}
+              <button
+                onClick={() => {
+                  setError("");
+                  setSlots(slots!.filter((_, n) => n !== i));
+                }}
+              >
+                削除
+              </button>
+            </div>
+          ))}
+          <button
+            onClick={() => {
+              setError("");
+              setSlots([...slots!, ["10:00", "12:00"]]);
+            }}
+          >
+            ＋ 時間帯を追加
+          </button>
+        </>
+      )}
+      <p>{error}</p>
+      <button
+        className="gold"
+        onClick={() => {
+          try {
+            save("days", { date, slots: slots && merge(slots) }, () =>
+              setError("保存しました"),
+            );
+          } catch {
+            setError("時間帯を確認してください");
+          }
+        }}
+      >
+        予定を保存
+      </button>
+    </section>
+  );
+}
+function Candidates({
+  members,
+  admin,
+  edit,
+}: {
+  members: Room["members"];
+  admin: boolean;
+  edit: Function;
+}) {
+  const [from, setFrom] = useState(today()),
+    [to, setTo] = useState(plus(today(), 13)),
+    [len, setLength] = useState(240);
+  const list = rank(members, from, to, len);
+  return (
+    <>
+      <section>
+        <h2>
+          <CalendarCheck />
+          日程候補
+        </h2>
+        <div className="choices">
+          <label>
+            開始日
+            <input
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </label>
+          <label>
+            終了日
+            <input
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </label>
+          <label>
+            開催時間
+            <select value={len} onChange={(e) => setLength(+e.target.value)}>
+              {Array.from({ length: 48 }, (_, i) => (
+                <option key={i} value={(i + 1) * 30}>
+                  {(i + 1) / 2}時間
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p>
+          最長367日間。参加可能人数の多い順に、同じ顔ぶれなら各日の最初の枠を表示します。
+        </p>
+        {admin && (
+          <button
+            onClick={() => edit({ date: from, start: "18:00", end: "22:00" })}
+          >
+            日時を直接指定
+          </button>
+        )}
+      </section>
+      {!list.length && (
+        <p>該当する候補がありません。期間や予定を確認してください。</p>
+      )}
+      {list.map((x, i) => (
+        <section key={i}>
+          <div className="row">
+            <h3>
+              {i + 1}位　{label(x.date)}　{x.start}〜{x.end}
+            </h3>
+            <b className="count">{x.count}人</b>
+          </div>
+          <div className="choices">
+            {members.map((m, j) => (
+              <span key={j} className={x.states[j] === "可能" ? "yes" : ""}>
+                {m.name} {x.states[j]}
+              </span>
+            ))}
+          </div>
+          {admin && <button onClick={() => edit(x)}>この候補で設定</button>}
+        </section>
+      ))}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

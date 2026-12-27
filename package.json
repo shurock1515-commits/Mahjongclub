@@ -1,0 +1,36 @@
+{
+  "name": "mahjongclub",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "dev": "vite",
+    "build": "tsc && vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shurock1515-commits/Mahjongclub.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/shurock1515-commits/Mahjongclub/issues"
+  },
+  "homepage": "https://github.com/shurock1515-commits/Mahjongclub#readme",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@playwright/test": "^1.66.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
