@@ -740,7 +740,7 @@ function App() {
           ][page]
         )}
         <footer>
-          {!mail ? "メール未設定 ・ 共有文を利用できます" : "日本時間（JST）"}
+          {!mail ? "対局案内メール未設定 ・ 共有文を利用できます" : "日本時間（JST）"}
         </footer>
       </main>
       {room && (
