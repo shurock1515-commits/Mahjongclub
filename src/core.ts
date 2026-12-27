@@ -10,6 +10,15 @@ export type Reply = {
   arrival?: string;
 };
 export type Match = {
+  stage?: "plan" | "booked";
+  meeting?: string;
+  plan?: {
+    date: string;
+    start: string;
+    end: string;
+    place: string;
+    answers: Record<string, { answer: string; time: string }>;
+  };
   id: string;
   date: string;
   start: string;
@@ -41,7 +50,9 @@ export const stamp = (date: string, time: string) =>
 export const late = (e: Match, t: string) =>
   Math.max(
     0,
-    Math.floor((Date.parse(t) - Date.parse(stamp(e.date, e.start))) / 60000),
+    Math.floor(
+      (Date.parse(t) - Date.parse(stamp(e.date, e.meeting ?? e.start))) / 60000,
+    ),
   );
 export const minutes = (t: string) =>
   Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -94,37 +105,4 @@ export function rank(members: Member[], from: string, to: string, len: number) {
     }
   }
   return results.sort((a, b) => b.count - a.count);
-}
-export function demo(): Room {
-  const date = today(),
-    time = new Date().toISOString();
-  const members = ["あおい", "レン", "ミカ", "タクミ", "ユウ", "ハル"].map(
-    (name, i) => {
-      const days: Member["days"] = {};
-      for (let j = 0; j < 24; j++)
-        if ((j + i) % 6)
-          days[plus(date, j)] =
-            (i + j) % 5 ? [[i % 2 ? "18:00" : "16:00", "23:00"]] : [];
-      return { name, id: String(i), days };
-    },
-  );
-  return {
-    id: "demo",
-    name: "東風麻雀サークル",
-    admin: "0",
-    members,
-    events: [
-      {
-        id: "first",
-        date,
-        start: "19:00",
-        end: "23:00",
-        place: "麻雀荘 つばめ　新宿店",
-        replies: Object.fromEntries(
-          members.slice(1, 4).map((m) => [m.id, { name: m.name, time }]),
-        ),
-        history: [],
-      },
-    ],
-  };
 }

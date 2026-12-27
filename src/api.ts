@@ -1,53 +1,35 @@
 import { createClient } from "@supabase/supabase-js";
-import { demo, today, type Room } from "./core.ts";
 const env = import.meta.env;
 export const mail = env.VITE_MAIL === "true";
-export const db =
-  env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY
-    ? createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY)
-    : null;
+function connect() {
+  try {
+    const url = new URL(env.VITE_SUPABASE_URL);
+    const key = env.VITE_SUPABASE_ANON_KEY?.trim();
+    if (
+      !key ||
+      !(
+        url.protocol === "https:" ||
+        ["localhost", "127.0.0.1"].includes(url.hostname)
+      )
+    )
+      return null;
+    if (
+      !key.startsWith("sb_publishable_") &&
+      JSON.parse(atob(key.split(".")[1])).role !== "anon"
+    )
+      return null;
+    return createClient(url.origin, key);
+  } catch {
+    return null;
+  }
+}
+export const db = connect();
 export const query = new URLSearchParams(location.search);
-const base = location.origin + location.pathname;
 export const link = (k: string, v: string) =>
-  base + "?" + k + "=" + encodeURIComponent(v);
-export async function action(op: string, p: any = {}) {
-  if (db) {
-    const { data, error } = await db.rpc("club_action", { op, p });
-    if (error) throw error;
-    return data;
-  }
-  const r: Room = JSON.parse(localStorage.clubDemo || "null") || demo();
-  const e = r.events.find((x) => x.id === p.id);
-  const now = new Date().toISOString();
-  if (op === "days") {
-    if (p.slots) r.members[0].days[p.date] = p.slots;
-    else delete r.members[0].days[p.date];
-  }
-  if (op === "event") {
-    r.events = [
-      { ...p, id: crypto.randomUUID(), history: e?.history || [], replies: {} },
-      ...r.events.filter((x) => x !== e),
-    ];
-  }
-  if (e) {
-    if (op === "sign") e.replies[0] = { name: p.name, time: now };
-    if (op === "no") e.replies[0] = { no: true };
-    if (op === "arrive" && today() === e.date) e.replies[0].arrival = now;
-    if (op === "fix") {
-      if (Date.parse(p.arrival) > Date.now()) throw Error("未来の時刻です");
-      const reply = e.replies[p.member];
-      e.history.push(
-        now +
-          " 管理者 あおい / " +
-          r.members[p.member].name +
-          " / " +
-          (reply.arrival || "未報告") +
-          " → " +
-          p.arrival,
-      );
-      reply.arrival = p.arrival;
-    }
-  }
-  localStorage.clubDemo = JSON.stringify(r);
-  return r;
+  location.origin + location.pathname + "?" + k + "=" + encodeURIComponent(v);
+export async function action(op: string, p: unknown = {}) {
+  if (!db) throw Error("Supabase 未設定");
+  const { data, error } = await db.rpc("club_action", { op, p });
+  if (error) throw error;
+  return data;
 }

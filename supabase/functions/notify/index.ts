@@ -19,6 +19,20 @@ Deno.serve(async (req) => {
       req.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
     );
     if (!user) return reply("認証エラー");
+    const caller = createClient(
+      env("SUPABASE_URL")!,
+      env("SUPABASE_ANON_KEY")!,
+      {
+        global: {
+          headers: { Authorization: req.headers.get("Authorization")! },
+        },
+      },
+    );
+    const { data: room, error: accessError } = await caller.rpc("club_action", {
+      op: "read",
+      p: {},
+    });
+    if (accessError || room?.admin !== user.id) return reply("管理者専用です");
     if (!env("RESEND_API_KEY") || !env("MAIL_FROM") || !env("APP_URL"))
       return reply("メール未設定。共有文をご利用ください");
     const { eid } = await req.json();
@@ -50,7 +64,9 @@ Deno.serve(async (req) => {
             e.end +
             " JST\n" +
             e.place +
-            "\n参加確約書 " +
+            "\n集合時刻 " +
+            (e.meeting ?? e.start) +
+            "\n参加宣誓書 " +
             env("APP_URL") +
             "?event=" +
             eid,

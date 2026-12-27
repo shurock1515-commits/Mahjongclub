@@ -547,3 +547,26 @@ input[type="checkbox"] {
     padding: 8px;
   }
 }
+.setup {
+  padding-top: 12vh;
+  max-width: 540px;
+}
+.setup h2 {
+  color: var(--gold);
+  margin: 32px 0 16px;
+}
+section > button {
+  margin-top: 12px;
+}
+.paper .choices button {
+  margin: 0;
+}
+@media (max-width: 420px) {
+  header button:not(.avatar, .logo) {
+    font-size: 13px;
+    padding: 6px;
+  }
+  .info h1 {
+    font-size: 20px;
+  }
+}
