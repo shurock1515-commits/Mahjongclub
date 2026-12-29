@@ -8,20 +8,9 @@ Supabase のメール認証が必須です。接続情報が空の場合は設�
 
 Node.js 24 と npm を使います。下記の接続設定後に npm ci、npm run dev を実行し、http://localhost:5173/ を開きます。
 
-## 既存の本番環境を更新する場合
+## 既存の本番環境の更新
 
-管理者とサークルが存在し、前回の予約対応まで適用済みなら、初期セットアップと bootstrap は実行しません。アプリの更新とDBの変更を同じ作業時間帯に行います。
-
-1. Supabase のバックアップを確認します。SQL Editor で下記を実行します。最初の2列が存在し、3列目が null の場合だけ次に進みます。3列目が既にある場合は移行済みか履歴を確認してください。
-
-```sql
-select to_regprocedure('public.club_action(text,jsonb)'),
-       to_regclass('club.event_archive'), to_regclass('club.notices');
-```
-
-2. SQL Editor で **supabase/migrations/20260603000000_notifications.sql のみ** をまとめて一度実行します。既存の管理者・所属・対局行は書き換えません。旧 booked とステージなしの対局は宣誓書発行済みとして扱います。過去の通知は生成しません。
-3. メールを使う場合は下記の notify 関数も更新します。既存の公開URL・公開キーを維持し、npm ci と npm run build を実行後、dist の中身を同じサイトにデプロイします。古い画面では予約完了操作が使えなくなるので全員に再読み込みを案内します。GitHub への push だけでは ChatGPT Sites は更新されません。
-4. 既存の管理者と一般メンバーの別端末でログインを確認します。実メンバーへの送信を避ける場合は検証用プロジェクトで試してください。検証手順は下記を参照してください。問題が起きたときは再初期化せず、書き込みを止め、適用履歴とバックアップを確認します。
+[Brevo の設定、追加SQLの判定、Edge Function とサイトの公開手順](BREVO.md) を参照してください。既存の管理者とサークルはそのまま利用します。
 
 ## データベース移行と初期管理者
 
@@ -30,8 +19,9 @@ select to_regprocedure('public.club_action(text,jsonb)'),
 1. 新規のみ supabase/migrations/20260601000000_club.sql を実行。
 2. supabase/migrations/20260602000000_reservations.sql を実行。旧 RPC を非公開スキーマへ移し、権限と予約段階を検証する入口を追加します。既存対局は予約済みとして読み、旧開始時刻を集合時刻として扱います。既存の署名、到着、管理者は維持します。新規フロントと同時に更新してください。
 3. supabase/migrations/20260603000000_notifications.sql を実行。
-4. 新規サークルの場合のみ、プロジェクト所有者が supabase/bootstrap.example.sql の admin@example.invalid を指定メールアドレスに置き換え、SQL Editor で実行します。実アドレスをリポジトリに保存しないでください。既存サークルに対する管理者変更には使えません。
-5. Auth でメール確認を有効にし、匿名ログインと自動確認を無効にします。指定した本人は招待リンクを使わずトップページからメール認証を完了し、サークル名と表示名を登録します。DB が auth.users の確認済みメールを照合して権利を一度だけ消費します。以降の権限は本人のユーザーIDに紐づきます。新規作成枠はプロジェクトに1つです。登録前の誤入力は SQL Editor で claimed_by is null の行だけ修正します。
+4. supabase/migrations/20260604000000_brevo_results.sql を実行。
+5. 新規サークルの場合のみ、プロジェクト所有者が supabase/bootstrap.example.sql の admin@example.invalid を指定メールアドレスに置き換え、SQL Editor で実行します。実アドレスをリポジトリに保存しないでください。既存サークルに対する管理者変更には使えません。
+6. Auth でメール確認を有効にし、匿名ログインと自動確認を無効にします。指定した本人は招待リンクを使わずトップページからメール認証を完了し、サークル名と表示名を登録します。DB が auth.users の確認済みメールを照合して権利を一度だけ消費します。以降の権限は本人のユーザーIDに紐づきます。新規作成枠はプロジェクトに1つです。登録前の誤入力は SQL Editor で claimed_by is null の行だけ修正します。
 
 ## 使い方
 
@@ -55,13 +45,7 @@ select to_regprocedure('public.club_action(text,jsonb)'),
 
 ## 任意の対局案内メール
 
-Resend で送信ドメインを検証し、Supabase の Edge Function Secrets に RESEND_API_KEY、MAIL_FROM（送信元アドレス）、APP_URL（末尾 / 付きの公開先 URL）を登録します。SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY は Supabase 上で自動提供されます。CLI でプロジェクトを link 後、以下を実行します。
-
-```sh
-supabase functions deploy notify --no-verify-jwt
-```
-
-VITE_MAIL=true で再ビルドすると、アプリ内通知を DB に保存した後、管理者の画面から notify を自動呼び出しします。関数と DB の双方で管理者を検証します。Resend の受付数と失敗・未確認件数を表示します。受信箱への到達保証はありません。メールは通知IDと受信者の組で送信前に予約し、重複送信を抑止します。画面を閉じると呼び出しが中断される場合があります。予約済みの失敗分は自動再送されません。Resend の記録を確認し共有文で補ってください。未設定の場合は VITE_MAIL=false のままで全員へのアプリ内通知が利用できます。
+[Brevo 運用手順](BREVO.md) に従って notify をデプロイします。VITE_MAIL=true で有効になります。配信サービス未設定時もアプリ内通知は利用できます。
 
 ## 検証
 

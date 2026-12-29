@@ -8,6 +8,7 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 Object.assign(process.env, {
+  VITE_MAIL: "true",
   VITE_SUPABASE_URL: "https://fixture.invalid",
   VITE_SUPABASE_ANON_KEY: "sb_publishable_test",
 });
@@ -40,6 +41,24 @@ try {
     );
     await p.route("https://fixture.invalid/**", async (route) => {
       const req = route.request();
+      if (req.url().includes("functions/v1/notify"))
+        return route.fulfill({
+          json: { message: "Brevo 受付 1/2 件・失敗 1 件・結果未確認 0 件" },
+        });
+      if (req.url().includes("notice_mail_results"))
+        return route.fulfill({
+          json: [
+            {
+              notice_id: "sample",
+              title: "配信試験",
+              created_at: new Date().toISOString(),
+              total: 2,
+              accepted: 1,
+              failed: 1,
+              uncertain: 0,
+            },
+          ],
+        });
       if (!req.url().includes("club_action")) return route.abort();
       const { op, p: args } = req.postDataJSON();
       const pending = queue.then(() => act(i, op, args));
@@ -82,7 +101,15 @@ try {
   await click(a, "日時を直接指定する");
   await a.fill(".overlay input[type=text]", "施設");
   await a.click(".overlay .gold");
-  await a.getByText(/登録しました。メール未設定/).waitFor();
+  await a.getByText(/登録しました。Brevo 受付 1/).waitFor();
+  await a
+    .locator("article")
+    .filter({ hasText: "配信試験" })
+    .getByText(/受付 1.*失敗 1/)
+    .waitFor();
+  assert.equal(await m.getByText("メール配信履歴").count(), 0);
+  await a.getByText("メール配信履歴").scrollIntoViewIfNeeded();
+  await a.screenshot({ path: "/tmp/mail-history.png" });
   await click(m, "参加予定書に回答");
   await click(m, "保留");
   await m.getByText("参加者 保留").waitFor();

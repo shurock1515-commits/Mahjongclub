@@ -167,6 +167,32 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
       ).rows.length,
       count,
     );
+  const record = async (i, outcome) =>
+    (
+      await db.query("select public.record_brevo_result($1,$2,$3,null) ok", [
+        issued.createdNotice,
+        ids[i],
+        outcome,
+      ])
+    ).rows[0].ok;
+  assert.equal(await record(0, "accepted"), true);
+  assert.equal(await record(0, "failed"), false);
+  assert.equal(await record(1, "failed"), true);
+  const results = async () =>
+    (await db.query("select * from public.notice_mail_results()")).rows;
+  await act(1, "read");
+  await assert.rejects(record(1, "accepted"));
+  assert.deepEqual(await results(), []);
+  await act(3, "read");
+  assert.deepEqual(await results(), []);
+  await act(0, "read");
+  const [report] = await results();
+  assert.deepEqual(
+    [report.total, report.accepted, report.failed, report.uncertain],
+    [2, 1, 1, 0],
+  );
+  assert.equal(report.notice_id, issued.createdNotice);
+  await assert.rejects(record(1, "accepted"));
   assert.deepEqual(
     (await act(0, "change", { ...booking, id, place: "B" })).events[0].replies,
     {},

@@ -33,6 +33,12 @@ ${ids.map((id) => "insert into auth.users values('" + id + "','" + id + "@exampl
       "utf8",
     ),
   );
+  await db.exec(
+    readFileSync(
+      "supabase/migrations/20260604000000_brevo_results.sql",
+      "utf8",
+    ),
+  );
   await db.query("insert into club.bootstrap(email) values($1)", [
     ids[0] + "@example.org",
   ]);

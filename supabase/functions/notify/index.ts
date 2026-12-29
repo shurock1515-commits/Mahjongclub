@@ -33,48 +33,101 @@ Deno.serve(async (req) => {
       p: {},
     });
     if (accessError || room?.admin !== user.id) return reply("管理者専用です");
-    if (!env("RESEND_API_KEY") || !env("MAIL_FROM") || !env("APP_URL"))
-      return reply("メール未設定。共有文をご利用ください");
+    const key = env("BREVO_API_KEY")?.trim();
+    const from = env("MAIL_FROM")?.trim();
+    const app = env("APP_URL")?.trim();
+    if (!key || !from || !app)
+      return reply("Brevo メール未設定・送信なし。共有文をご利用ください。");
+    const sender = /^(?:(.+?)\s*<([^<>]+)>|([^<>]+))$/.exec(from);
+    const email = (sender?.[2] ?? sender?.[3] ?? "").trim();
+    const base = URL.parse(app);
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !base ||
+      base.protocol !== "https:" ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash
+    )
+      return reply("MAIL_FROM または APP_URL の設定エラー・送信なし");
     const { nid } = await req.json();
+    if (
+      typeof nid !== "string" ||
+      !room.notices?.some((n: { id: string }) => n.id === nid)
+    )
+      return reply("対象の通知を確認できません");
     const { data, error } = await db.rpc("reserve_notice_mail", {
       actor: user.id,
       nid,
     });
-    if (error) throw error;
+    if (error)
+      return reply("送信予約に失敗しました。DBの設定を確認してください。");
     if (!data.length)
-      return reply("送信対象なし（処理済み、変更済み、または権限なし）");
-    let count = 0;
-    for (const { recipient, mid, details: e } of data) {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + env("RESEND_API_KEY"),
-          "Content-Type": "application/json",
-          "Idempotency-Key": nid + "-" + mid,
-        },
-        body: JSON.stringify({
-          from: env("MAIL_FROM"),
-          to: recipient,
-          subject: "卓集合！ " + e.title,
-          text: [e.title, e.summary, env("APP_URL") + "?event=" + e.event].join(
-            "\n",
-          ),
-        }),
-        signal: AbortSignal.timeout(8000),
-      }).catch(() => null);
-      if (res?.ok) count++;
-      await new Promise((r) => setTimeout(r, 600));
+      return reply("新しい送信対象はありません。配信履歴をご確認ください。");
+    const counts = { accepted: 0, failed: 0, unknown: 0 };
+    let recordErrors = 0;
+    for (const { recipient, mid, details } of data) {
+      let outcome: keyof typeof counts = "unknown";
+      let providerId: string | null = null;
+      const url = new URL(base);
+      url.searchParams.set("event", details.event);
+      try {
+        const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "api-key": key,
+            "Content-Type": "application/json",
+            accept: "application/json",
+          },
+          body: JSON.stringify({
+            sender: { name: sender?.[1]?.trim() || "卓集合！", email },
+            to: [{ email: recipient }],
+            subject: "卓集合！ " + details.title,
+            textContent: [
+              details.title,
+              details.summary,
+              "",
+              "対局の詳細を開く",
+              url.href,
+            ].join("\n"),
+            headers: { IdempotencyKey: nid + "-" + mid },
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.status === 201) {
+          const body = await res.json();
+          if (typeof body.messageId === "string" && body.messageId) {
+            outcome = "accepted";
+            providerId = body.messageId;
+          }
+        } else if (res.status >= 400 && res.status < 500) {
+          const body = await res.json().catch(() => null);
+          if (body?.code !== "duplicate_request" && res.status !== 408)
+            outcome = "failed";
+        }
+      } catch {
+        // A timeout does not prove rejection. Preserve the reservation.
+      }
+      counts[outcome]++;
+      try {
+        const result = await db.rpc("record_brevo_result", {
+          nid,
+          mid,
+          outcome,
+          provider_id: providerId,
+        });
+        if (result.error || result.data !== true) recordErrors++;
+      } catch {
+        recordErrors++;
+      }
     }
     return reply(
-      "メール受付 " +
-        count +
-        "/" +
-        data.length +
-        " 件。失敗・未確認 " +
-        (data.length - count) +
-        " 件",
+      `Brevo 受付 ${counts.accepted}/${data.length} 件・失敗 ${counts.failed} 件・結果未確認 ${counts.unknown} 件` +
+        (recordErrors ? `（履歴保存失敗 ${recordErrors} 件）` : ""),
     );
   } catch {
-    return reply("送信結果を確認できません。共有文をご利用ください");
+    return reply("メール送信結果を確認できません。配信履歴をご確認ください。");
   }
 });

@@ -1,3 +1,4 @@
+import { MailHistory } from "./MailHistory";
 import { Countdown, stageLabel, ProposalWarnings } from "./stages";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -741,6 +742,7 @@ function App() {
       </section>
       {responses}
       {e && issued && roster}
+      {mail && <MailHistory busy={busy} />}
       <section>
         {admin && db && (
           <>
