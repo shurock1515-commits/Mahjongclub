@@ -54,7 +54,8 @@ Deno.serve(async (req) => {
     const { nid } = await req.json();
     if (
       typeof nid !== "string" ||
-      !room.notices?.some((n: { id: string }) => n.id === nid)
+      (!room.notices?.some((n: { id: string }) => n.id === nid) &&
+        !room.reminderIds?.includes(nid))
     )
       return reply("対象の通知を確認できません");
     const { data, error } = await db.rpc("reserve_notice_mail", {

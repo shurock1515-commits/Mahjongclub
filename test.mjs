@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
 import {
   conflicts,
+  schedule,
+  remaining,
+  seatGroups,
   merge,
   rank,
   late,
@@ -48,7 +51,9 @@ test("共通時間と人数順", () => {
 });
 test("ルーム分離・招待失効・署名更新・メール重複排除", async () => {
   const { db, ids, act, beforeMigration } = await fixture();
-  assert.deepEqual(await act(3, "read"), {
+  const { serverNow, withdrawals, recipientCount, reminderIds, ...migrated } =
+    await act(3, "read");
+  assert.deepEqual(migrated, {
     ...beforeMigration,
     notices: [],
     createdNotice: null,
@@ -204,7 +209,7 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
   await act(0, "issue", { id: revised.id });
   await act(1, "sign", { id: revised.id, name, checked: true });
   await assert.rejects(act(1, "cancel", { id: revised.id }));
-  await act(0, "cancel", { id: revised.id });
+  await act(0, "cancel", { id: revised.id, reason: "施設休業" });
   assert.equal((await act(1, "read")).notices[0].title, "開催中止");
   await assert.rejects(act(1, "arrive", { id: revised.id }));
   await db.exec("reset role");
@@ -220,7 +225,7 @@ test("ルーム分離・招待失効・署名更新・メール重複排除", as
   await db.close();
 });
 test("直接指定の時間外・未回答・対局重複の区別", () => {
-  const date = today();
+  const date = "2026-05-03";
   const members = [
     { id: "1", name: "東", days: { [date]: [["09:00", "10:00"]] } },
     { id: "2", name: "南", days: {} },
@@ -248,4 +253,133 @@ test("直接指定の時間外・未回答・対局重複の区別", () => {
     conflicts(members, [{ ...other, stage: "cancelled" }], proposal).length,
     2,
   );
+});
+
+test("曜日、祝日、振替休日、個別入力と時差", () => {
+  const m = { days: {} };
+  assert.deepEqual(schedule(m, "2026-05-07"), []);
+  for (const date of [
+    "2026-05-02",
+    "2026-05-03",
+    "2026-05-04",
+    "2026-05-06",
+    "2026-09-22",
+  ])
+    assert.equal(schedule(m, date), null);
+  m.days["2026-05-07"] = null;
+  assert.equal(schedule(m, "2026-05-07"), null);
+  m.days["2026-05-06"] = [["10:00", "15:00"]];
+  assert.equal(
+    rank([m, { days: {} }], "2026-05-06", "2026-05-07", 120)[0].count,
+    1,
+  );
+  assert.equal(
+    remaining("2026-05-01T09:00", Date.parse("2026-05-01T00:00:00Z")),
+    0,
+  );
+});
+test("締切・対象限定・取消承認・全段階中止・複数卓", async () => {
+  const { act, ids, db } = await fixture();
+  const event = {
+    date: today(),
+    start: "17:00",
+    end: "19:00",
+    place: "試験会場",
+  };
+  const past = "2020-01-01T01:00",
+    future = "2199-01-01T01:00";
+  try {
+    await act(0, "create", { room: "試験", name: "幹事" });
+    const token = await act(0, "invite");
+    const players = [0, 1, 2, 4, 5, 6, 7, 8, 9];
+    for (const i of players.slice(1))
+      await act(i, "join", { name: "会員" + i, token });
+    const days = await act(1, "days", { date: "2026-05-07", slots: null });
+    assert.equal(days.members[1].days["2026-05-07"], null);
+    const draft = (await act(0, "draft", event)).events[0];
+    const stopped = await act(0, "cancel", { id: draft.id, reason: "再調整" });
+    assert.equal(stopped.createdNotice, null);
+    assert.equal(stopped.events[0].cancelReason, "再調整");
+    assert(stopped.events[0].cancelledAt);
+    await assert.rejects(act(0, "plan", draft));
+    for (const phase of ["plan", "reserved", "confirmed", "issued"]) {
+      let id = (await act(0, "plan", event)).events[0].id;
+      if (phase !== "plan") await act(0, "reserve", { id });
+      if (["confirmed", "issued"].includes(phase))
+        id = (
+          await act(0, "confirm", {
+            ...event,
+            id,
+            facility: "会場",
+            meeting: "16:50",
+          })
+        ).events[0].id;
+      if (phase === "issued") await act(0, "issue", { id });
+      await assert.rejects(act(0, "cancel", { id, reason: " " }));
+      const stop = await act(0, "cancel", { id, reason: "休業" });
+      assert.equal((await act(9, "read")).notices[0].id, stop.createdNotice);
+      await assert.rejects(act(1, "respond", { id, answer: "保留" }));
+      await assert.rejects(act(1, "sign", { id, name: "一", checked: true }));
+    }
+    const limits = { answer: past, sign: past, cancel: future };
+    let id = (await act(0, "plan", { ...event, limits })).events[0].id;
+    await assert.rejects(act(1, "limits", { id, limits: {} }));
+    await assert.rejects(act(1, "respond", { id, answer: "参加予定" }));
+    await act(0, "respond", { id, answer: "参加予定" });
+    await act(0, "limits", { id, limits: { ...limits, answer: future } });
+    const reminder = await act(0, "remind", { id });
+    assert.equal(reminder.recipientCount, 8);
+    assert(!reminder.notices.some((n) => n.id === reminder.createdNotice));
+    assert.equal((await act(1, "read")).notices[0].id, reminder.createdNotice);
+    await act(1, "respond", { id, answer: "参加予定" });
+    const immediate = await act(1, "withdraw", { id });
+    assert.equal(immediate.withdrawals[0].status, "withdrawn");
+    assert(immediate.withdrawals[0].resolved);
+    await act(1, "respond", { id, answer: "参加予定" });
+    await act(0, "reserve", { id });
+    let confirmed = (
+      await act(0, "confirm", {
+        ...event,
+        id,
+        facility: "会場",
+        meeting: "16:50",
+      })
+    ).events[0];
+    id = confirmed.id;
+    assert.equal(confirmed.limits.sign, past);
+    await act(0, "issue", { id });
+    await assert.rejects(act(1, "sign", { id, name: "一", checked: true }));
+    await act(0, "limits", { id, limits: { sign: future, cancel: past } });
+    for (const i of players)
+      await act(i, "sign", { id, name: "会員" + i, checked: true });
+    let state = await act(1, "read");
+    assert.deepEqual(
+      seatGroups(state.members, state.events[0]).map((g) => g.length),
+      [4, 4, 1],
+    );
+    await assert.rejects(act(1, "no", { id }));
+    await assert.rejects(act(1, "withdraw", { id, reason: " " }));
+    let request = (await act(1, "withdraw", { id, reason: "病気" }))
+      .withdrawals[0].id;
+    await assert.rejects(act(1, "withdraw", { id, reason: "再申請" }));
+    await assert.rejects(act(2, "approve", { id, request }));
+    await assert.rejects(act(1, "arrive", { id }));
+    assert.equal((await act(2, "read")).withdrawals.length, 0);
+    assert((await act(0, "read")).events[0].replies[ids[1]].name);
+    await act(0, "reject", { id, request });
+    assert.equal((await act(1, "read")).withdrawals[0].status, "rejected");
+    await assert.rejects(act(0, "approve", { id, request }));
+    request = (await act(1, "withdraw", { id, reason: "再申請" }))
+      .withdrawals[0].id;
+    const done = await act(0, "approve", { id, request });
+    assert.equal(done.withdrawals[0].status, "approved");
+    assert(done.events[0].replies[ids[1]].no);
+    assert.equal((await act(1, "read")).notices[0].id, done.createdNotice);
+    assert(
+      !(await act(2, "read")).notices.some((n) => n.id === done.createdNotice),
+    );
+    await assert.rejects(act(0, "remind", { id }));
+  } finally {
+    await db.close();
+  }
 });

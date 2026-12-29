@@ -1,7 +1,8 @@
+import holidays from "@holiday-jp/holiday_jp";
 export type Member = {
   id: string;
   name: string;
-  days: Record<string, string[][]>;
+  days: Record<string, string[][] | null>;
 };
 export type Reply = {
   name?: string;
@@ -9,7 +10,22 @@ export type Reply = {
   no?: boolean;
   arrival?: string;
 };
+export type Limits = Partial<Record<"answer" | "sign" | "cancel", string>>;
+export type Withdrawal = {
+  id: string;
+  event: string;
+  member: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn" | "closed";
+  date: string;
+  requested: string;
+  resolved?: string;
+  by?: string;
+  reason: string;
+};
 export type Match = {
+  limits?: Limits;
+  cancelledAt?: string;
+  cancelReason?: string;
   stage?:
     | "draft"
     | "plan"
@@ -37,6 +53,8 @@ export type Match = {
   history: string[];
 };
 export type Room = {
+  serverNow?: string;
+  withdrawals?: Withdrawal[];
   notices?: {
     id: string;
     event: string;
@@ -99,7 +117,7 @@ export function rank(members: Member[], from: string, to: string, len: number) {
   )
     return [];
   for (let d = from; d <= to; d = plus(d, 1)) {
-    const slots = members.map((m) => m.days[d]);
+    const slots = members.map((m) => schedule(m, d));
     const seen = new Set<string>();
     for (const start of [
       ...new Set(slots.flatMap((s) => s?.map((x) => x[0]) || [])),
@@ -141,7 +159,7 @@ export function conflicts(
       x.end > d.start,
   );
   for (const m of members) {
-    const slots = m.days[d.date];
+    const slots = schedule(m, d.date);
     if (!slots) unknown.push(m.name);
     else if (!slots.some(([a, b]) => a <= d.start && b >= d.end))
       unavailable.push(m.name);
@@ -161,4 +179,21 @@ export function conflicts(
     other.length ? "重複する対局　" + other.map((x) => x.place).join("、") : "",
     overlap.size ? "参加予定が重複　" + [...overlap].join("、") : "",
   ].filter(Boolean);
+}
+
+export function schedule(m: Member, date: string) {
+  if (Object.hasOwn(m.days, date)) return m.days[date];
+  return holidays.isHoliday(date) || [0, 6].includes(new Date(date).getUTCDay())
+    ? null
+    : [];
+}
+export function seatGroups(members: Member[], event: Match) {
+  const signed = members.filter((m) => event.replies[m.id]?.name);
+  return Array.from(
+    { length: Math.max(1, Math.ceil(signed.length / 4)) },
+    (_, i) => signed.slice(i * 4, i * 4 + 4),
+  );
+}
+export function remaining(limit: string | undefined, now: number) {
+  return limit ? Date.parse(limit + ":00+09:00") - now : Infinity;
 }

@@ -94,12 +94,17 @@ try {
   await click(a, "日時を直接指定する");
   await a
     .locator(".warnings")
-    .getByText(/未回答/)
+    .getByText(/未回答|参加可能時間外/)
     .waitFor();
   await click(a, "閉じる");
   await click(a, "日程候補");
   await click(a, "日時を直接指定する");
   await a.fill(".overlay input[type=text]", "施設");
+  await a.locator(".overlay summary").click();
+  await a
+    .locator(".overlay input[type=datetime-local]")
+    .nth(2)
+    .fill("2020-01-01T12:00");
   await a.click(".overlay .gold");
   await a.getByText(/登録しました。Brevo 受付 1/).waitFor();
   await a
@@ -141,12 +146,47 @@ try {
   await m.check("[type=checkbox]");
   await m.fill("[name=name]", "参加者");
   await click(m, "署名して参加する");
+  await click(m, "出欠・署名");
+  await click(m, "参加取消を申請");
+  await m.getByLabel(/取消理由/).fill("試験のため");
+  await click(m, "管理者へ申請する");
+  await m.getByText(/取消申請中です/).waitFor();
+  await click(a, "却下");
+  await click(m, "ホーム");
   await click(m, "到着を報告");
   await m.locator(".person").filter({ hasText: "到着" }).waitFor();
   await a.locator(".person").filter({ hasText: "到着" }).waitFor();
   assert(await m.evaluate(() => document.body.scrollWidth <= innerWidth));
   await m.waitForSelector(".countdown");
   await m.screenshot({ path: "/tmp/home.png" });
+  queue = queue.then(async () => {
+    const id = (await act(0, "read")).events[0].id;
+    for (const i of [0, 2, 4, 5, 6, 7, 8, 9]) {
+      if (i)
+        await act(i, "join", {
+          name: "会員" + i,
+          token: new URL(invite).searchParams.get("invite"),
+        });
+      await act(i, "sign", { id, name: "会員" + i, checked: true });
+    }
+  });
+  await queue;
+  await m.locator(".allSeats h3").nth(2).waitFor();
+  assert.equal(await m.locator(".allSeats .seat").count(), 9);
+  await m.locator(".badge").click();
+  await m.locator(".badge").filter({ hasText: "第 2 卓" }).waitFor();
+  await m.locator(".allSeats").screenshot({ path: "/tmp/tables.png" });
+  await m.getByText("全卓の着席状況").scrollIntoViewIfNeeded();
+  await m.screenshot({ path: "/tmp/seats.png" });
+  await click(a, "開催を中止");
+  await a.getByLabel("中止理由").fill("施設休館");
+  await click(a, "中止を確定して全員に通知");
+  await m.getByText("施設休館", { exact: false }).first().waitFor();
+  assert.equal(await m.locator(".hero").count(), 0);
+  await click(m, "カレンダー");
+  await m.waitForSelector(".calendar");
+  await m.screenshot({ path: "/tmp/calendar.png" });
+  assert(await m.evaluate(() => document.body.scrollWidth <= innerWidth));
   console.log("管理者・参加者の画面同期と到着を確認");
 } finally {
   await browser.close();

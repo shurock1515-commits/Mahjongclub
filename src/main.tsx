@@ -1,3 +1,13 @@
+import {
+  AdminControls,
+  AllSeats,
+  Counts,
+  Deadlines,
+  History,
+  LimitInputs,
+  Withdraw,
+} from "./Participation";
+import { remaining, schedule } from "./core";
 import { MailHistory } from "./MailHistory";
 import { Countdown, stageLabel, ProposalWarnings } from "./stages";
 import { useState, useEffect } from "react";
@@ -138,9 +148,20 @@ function App() {
   const members = room?.members || [],
     me = members.find((x) => x.id === uid),
     admin = room?.admin === uid;
-  const events = [...(room?.events || [])].sort((a, b) =>
-    (a.date + a.start).localeCompare(b.date + b.start),
-  );
+  const [now, tick] = useState(Date.now());
+  useEffect(() => {
+    const offset = room?.serverNow
+      ? Date.parse(room.serverNow) - Date.now()
+      : 0;
+    tick(Date.now() + offset);
+    const timer = setInterval(() => tick(Date.now() + offset), 1000);
+    return () => clearInterval(timer);
+  }, [room?.serverNow]);
+  const events = [...(room?.events || [])]
+    .filter((x) => x.stage !== "cancelled")
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  const selectedCancelled =
+    !!id && room?.events.some((x) => x.id === id && x.stage === "cancelled");
   const e =
     events.find((x) => x.id === id) ||
     events.find(
@@ -159,6 +180,13 @@ function App() {
     answer = plan?.answers[uid]?.answer;
   const mine = e?.replies[uid],
     signed = members.filter((x) => e?.replies[x.id]?.name);
+  const pending = room?.withdrawals?.some(
+    (w) => w.event === e?.id && w.member === uid && w.status === "pending",
+  );
+  const joined = !!mine?.name || answer === "参加予定";
+  const answerClosed = !admin && remaining(e?.limits?.answer, now) <= 0;
+  const signClosed = !admin && remaining(e?.limits?.sign, now) <= 0;
+  const cancelClosed = !admin && remaining(e?.limits?.cancel, now) <= 0;
   const index = (m: typeof me) => members.indexOf(m!);
   const [table, setTable] = useState(0);
   if (!db)
@@ -195,46 +223,52 @@ function App() {
   }
   const save = (op: string, p: any, after?: () => void) =>
     run(async () => {
+      const administrative = [
+        "draft",
+        "plan",
+        "reserve",
+        "confirm",
+        "issue",
+        "change",
+        "cancel",
+        "limits",
+        "remind",
+        "approve",
+        "reject",
+      ];
       if (
         room &&
-        !room.notices &&
-        [
-          "draft",
-          "plan",
-          "reserve",
-          "confirm",
-          "issue",
-          "change",
-          "cancel",
-          "seen",
-        ].includes(op)
+        !room.serverNow &&
+        [...administrative, "withdraw"].includes(op)
       )
-        throw Error("通知機能の追加マイグレーションが必要です");
+        throw Error("締切機能の追加SQLが必要です");
       const r = await action(op, p);
       setRoom(r);
       setModal("");
-      if (
-        [
-          "draft",
-          "plan",
-          "reserve",
-          "confirm",
-          "issue",
-          "change",
-          "cancel",
-        ].includes(op)
-      ) {
+      if (administrative.includes(op)) {
         setId(
-          ["issue", "reserve", "cancel"].includes(op) ? p.id : r.events[0].id,
+          op === "cancel"
+            ? ""
+            : ["draft", "plan", "confirm", "change"].includes(op)
+              ? r.events[0].id
+              : p.id,
         );
         go(5);
         setFeedback(
           r.createdNotice
-            ? "全員にアプリ内通知を登録しました。" +
+            ? (op === "remind"
+                ? r.recipientCount + "人にリマインドしました。"
+                : op === "approve" || op === "reject"
+                  ? "申請を処理し、関係者に通知しました。"
+                  : "全員にアプリ内通知を登録しました。") +
                 (await sendNotice(r.createdNotice))
-            : op === "reserve"
-              ? "施設予約を登録しました。正式開催決定へ進んでください。"
-              : "仮日程を保存しました。",
+            : op === "limits"
+              ? "締切を保存しました。"
+              : op === "cancel"
+                ? "仮日程を中止しました。"
+                : op === "reserve"
+                  ? "施設予約を登録しました。正式開催決定へ進んでください。"
+                  : "仮日程を保存しました。",
         );
       }
       after?.();
@@ -421,6 +455,24 @@ function App() {
       ))}
     </select>
   );
+  const summary = e && (
+    <>
+      <Counts event={e} members={members} />
+      <Deadlines event={e} now={now} />
+    </>
+  );
+  const historyPanel = room && (
+    <History room={room} admin={admin && page === 5} save={save} />
+  );
+  const withdrawal =
+    e &&
+    joined &&
+    !mine?.arrival &&
+    (pending ? (
+      <section>取消申請中です。管理者の処理をお待ちください。</section>
+    ) : (
+      <Withdraw key={e.id} event={e} late={cancelClosed} save={save} />
+    ));
   const home = e && (
     <>
       {picker}
@@ -437,12 +489,12 @@ function App() {
             <button
               className="gold"
               onClick={() =>
-                mine?.name && !mine.arrival && day === e.date
+                mine?.name && !pending && !mine.arrival && day === e.date
                   ? save("arrive", { id: e.id })
                   : go(3)
               }
             >
-              {mine?.name && !mine.arrival && day === e.date ? (
+              {mine?.name && !pending && !mine.arrival && day === e.date ? (
                 <>
                   <MapPin />
                   到着を報告
@@ -451,8 +503,10 @@ function App() {
                 <>
                   <PenLine />
                   {planning
-                    ? "参加予定書に回答"
-                    : mine?.name
+                    ? answerClosed
+                      ? "参加予定書を確認"
+                      : "参加予定書に回答"
+                    : mine?.name || signClosed
                       ? "宣誓書を確認"
                       : "参加宣誓書に署名"}
                 </>
@@ -473,7 +527,9 @@ function App() {
           </button>
         </div>
       </section>
+      {summary}
       {roster}
+      {issued && <AllSeats event={e} members={members} />}
       <div className="row actions">
         <button onClick={share}>
           <Share2 />
@@ -491,6 +547,7 @@ function App() {
   function edit(x: any, op = "plan") {
     setDraft({
       op,
+      limits: x.limits ?? {},
       facility: x.facility ?? x.plan?.place ?? x.place ?? "",
       notes: x.notes ?? "",
       meeting: x.meeting ?? x.start,
@@ -533,7 +590,10 @@ function App() {
             参加予定書
           </h2>
           {details}
-          <p>施設予約前の仮日程です。予約後に参加宣誓書が発行されます。</p>
+          <p>施設予約前の仮日程です。正式決定後に参加宣誓書が発行されます。</p>
+          {answerClosed && (
+            <p>回答期限を過ぎました。受付再開は管理者にご相談ください。</p>
+          )}
           <h3>
             {me?.name}　{answer ?? "未回答"}
           </h3>
@@ -542,6 +602,9 @@ function App() {
               <button
                 key={a}
                 className={answer === a ? "gold" : ""}
+                disabled={
+                  answerClosed || pending || (joined && a !== "参加予定")
+                }
                 onClick={() => save("respond", { id: e.id, answer: a })}
               >
                 {a}
@@ -571,6 +634,7 @@ function App() {
                 {mine.arrival ? (
                   <p>到着　{fmt(mine.arrival)}</p>
                 ) : (
+                  !pending &&
                   day === e.date && (
                     <button
                       className="gold"
@@ -581,6 +645,8 @@ function App() {
                   )
                 )}
               </>
+            ) : signClosed || pending ? (
+              <p>{pending ? "取消申請中" : "署名期限を過ぎました"}</p>
             ) : (
               <form
                 key={e.id}
@@ -614,11 +680,15 @@ function App() {
                 <button className="gold">署名して参加する</button>
               </form>
             )}
-            {!mine?.arrival && !mine?.no && (
-              <button onClick={() => save("no", { id: e.id })}>
-                不参加にする
-              </button>
-            )}
+            {!joined &&
+              !signClosed &&
+              !pending &&
+              !mine?.arrival &&
+              !mine?.no && (
+                <button onClick={() => save("no", { id: e.id })}>
+                  不参加にする
+                </button>
+              )}
           </section>
           {roster}
         </>
@@ -718,30 +788,22 @@ function App() {
                   日時・場所を変更
                 </button>
               )}
-              {e.stage !== "cancelled" && (
-                <button
-                  onClick={() => {
-                    if (
-                      confirm(
-                        e.date +
-                          " " +
-                          e.place +
-                          " の開催を中止し、全員に通知しますか？",
-                      )
-                    )
-                      save("cancel", { id: e.id });
-                  }}
-                >
-                  開催を中止
-                </button>
-              )}
             </div>
+            <AdminControls
+              key={e.id + JSON.stringify(e.limits)}
+              event={e}
+              now={now}
+              save={save}
+            />
             <button onClick={share}>共有</button>
           </>
         )}
       </section>
       {responses}
+      {summary}
+      {historyPanel}
       {e && issued && roster}
+      {e && issued && <AllSeats event={e} members={members} />}
       {mail && <MailHistory busy={busy} />}
       <section>
         {admin && db && (
@@ -858,11 +920,17 @@ function App() {
             <span>{label(day)} ・ JST</span>
           </div>
         )}
-        {id && room && !events.some((x) => x.id === id) && (
-          <p>
-            指定の対局は変更済みか、存在しません。表示中の日時をご確認ください。
-          </p>
-        )}
+        {selectedCancelled
+          ? [0, 3, 5].includes(page) && (
+              <p>この対局は中止されました。中止履歴をご確認ください。</p>
+            )
+          : id &&
+            room &&
+            !events.some((x) => x.id === id) && (
+              <p>
+                指定の対局は変更済みか、存在しません。表示中の日時をご確認ください。
+              </p>
+            )}
         {room === undefined ? (
           "読み込み中…"
         ) : !room ? (
@@ -874,10 +942,25 @@ function App() {
           </section>
         ) : (
           [
-            home || empty,
+            <>
+              {home || empty}
+              {historyPanel}
+            </>,
             <Calendar me={me!} save={save} />,
             <Candidates members={members} edit={edit} admin={admin} />,
-            pledge || empty,
+            selectedCancelled ? (
+              <>
+                <button onClick={() => setId("")}>現在の対局を表示</button>
+                {historyPanel}
+              </>
+            ) : (
+              <>
+                {summary}
+                {pledge || empty}
+                {withdrawal}
+                {historyPanel}
+              </>
+            ),
             settings,
             management,
             <>
@@ -1102,6 +1185,13 @@ function App() {
                     )}
                   </>
                 )}
+                <details className="editor">
+                  <summary>締切を設定（日本時間）</summary>
+                  <LimitInputs
+                    value={draft.limits}
+                    change={(limits) => setDraft({ ...draft, limits })}
+                  />
+                </details>
                 <button className="gold">
                   {draft.op === "confirm"
                     ? "開催を確定して全員に通知"
@@ -1131,13 +1221,13 @@ function Calendar({
   save: Function;
 }) {
   const [date, setDate] = useState(today()),
-    [slots, setSlots] = useState<string[][] | null>(me.days[date] || null),
+    [slots, setSlots] = useState<string[][] | null>(schedule(me, date)),
     [error, setError] = useState("");
   const first = date.slice(0, 8) + "01",
     next = plus(first, 32).slice(0, 8) + "01";
   function select(d: string) {
     setDate(d);
-    setSlots(me.days[d] || null);
+    setSlots(schedule(me, d));
     setError("");
   }
   const kind = (s?: string[][] | null) =>
@@ -1166,7 +1256,7 @@ function Calendar({
         ))}
         {Array.from({ length: Number(plus(next, -1).slice(8)) }, (_, i) => {
           const d = plus(first, i),
-            k = kind(me.days[d]);
+            k = kind(schedule(me, d));
           return (
             <button
               key={d}
@@ -1174,14 +1264,15 @@ function Calendar({
               onClick={() => select(d)}
             >
               {i + 1}
-              <b className={"k" + k}>{["−", "×", "○", "△"][k]}</b>
+              <b className={"k" + k}>{["　", "×", "○", "△"][k]}</b>
             </button>
           );
         })}
       </div>
+      <p>初期表示は平日が ×、土日・祝日・振替休日が空白です。</p>
       <h3>{label(date)} の予定</h3>
       <div className="choices">
-        {["− 未回答", "× 終日不可", "○ 終日可能", "△ 時間指定"].map((s, i) => (
+        {["未回答", "× 終日不可", "○ 終日可能", "△ 時間指定"].map((s, i) => (
           <button
             className={kind(slots) === i ? "active" : ""}
             key={i}

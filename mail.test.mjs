@@ -20,6 +20,8 @@ test("Brevo の認証・予約・通知本文・配信結果と重複防止", as
     "参加宣誓書の発行",
     "開催日時・場所の変更",
     "開催中止",
+    "参加予定書の回答リマインド",
+    "参加宣誓書の署名リマインド",
   ].map((title) => ({ title, id: randomUUID() }));
   const messages = [],
     records = [],
@@ -35,7 +37,14 @@ test("Brevo の認証・予約・通知本文・配信結果と重複防止", as
     createClient: () => ({
       auth: { getUser: async () => ({ data: { user } }) },
       rpc: async (name, args) => {
-        if (name === "club_action") return { data: { admin, notices } };
+        if (name === "club_action")
+          return {
+            data: {
+              admin,
+              notices: notices.slice(0, 5),
+              reminderIds: notices.slice(5).map((n) => n.id),
+            },
+          };
         if (name === "record_brevo_result") {
           records.push(args);
           return { data: true };
@@ -106,5 +115,5 @@ test("Brevo の認証・予約・通知本文・配信結果と重複防止", as
       ["accepted", "failed", "unknown"],
     );
   }
-  assert.equal(messages.length, 15);
+  assert.equal(messages.length, notices.length * 3);
 });

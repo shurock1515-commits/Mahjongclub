@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 export async function fixture() {
   const db = new PGlite();
-  const ids = Array.from({ length: 4 }, () => crypto.randomUUID());
+  const ids = Array.from({ length: 10 }, () => crypto.randomUUID());
   await db.exec(`create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz default now());create role anon;create role authenticated;create role service_role;
 create function auth.uid() returns uuid language sql as $$ select current_setting('app.uid')::uuid $$;
 ${ids.map((id) => "insert into auth.users values('" + id + "','" + id + "@example.org');").join("")}`);
@@ -38,6 +38,9 @@ ${ids.map((id) => "insert into auth.users values('" + id + "','" + id + "@exampl
       "supabase/migrations/20260604000000_brevo_results.sql",
       "utf8",
     ),
+  );
+  await db.exec(
+    readFileSync("supabase/migrations/20260605000000_deadlines.sql", "utf8"),
   );
   await db.query("insert into club.bootstrap(email) values($1)", [
     ids[0] + "@example.org",
