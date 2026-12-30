@@ -29,7 +29,10 @@ export const link = (k: string, v: string) =>
   location.origin + location.pathname + "?" + k + "=" + encodeURIComponent(v);
 export async function action(op: string, p: unknown = {}) {
   if (!db) throw Error("Supabase 未設定");
-  const { data, error } = await db.rpc("club_action", { op, p });
+  const { data, error } = await db.rpc(
+    op === "batch" ? "play_action" : "club_action",
+    { op, p },
+  );
   if (error?.code === "PGRST202")
     throw Error(
       "設定エラー　Supabase のデータベースに必要な関数がありません。管理者はマイグレーションを確認してください。",

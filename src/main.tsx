@@ -1,3 +1,4 @@
+import { Play } from "./Play";
 import {
   AdminControls,
   AllSeats,
@@ -983,7 +984,13 @@ function App() {
           </section>
         ) : (
           [
-            <>{home || empty}</>,
+            <>
+              <section className="choices">
+                <button onClick={() => go(8)}>点数計算機</button>
+                <button onClick={() => go(9)}>対局記録・成績</button>
+              </section>
+              {home || empty}
+            </>,
             <Calendar me={me!} save={save} />,
             <Candidates members={members} edit={edit} admin={admin} />,
             id && !events.some((x) => x.id === id) ? null : (
@@ -1065,6 +1072,8 @@ function App() {
               now={now}
               initial={category}
             />,
+            <Play key="calc" room={room} uid={uid!} calc />,
+            <Play key="records" room={room} uid={uid!} />,
           ][page]
         )}
         <footer>
@@ -1286,6 +1295,43 @@ function Calendar({
     setSlots(schedule(me, d));
     setError("");
   }
+  const [mode, choose] = useState(0),
+    [range, toggle] = useState(false),
+    [anchor, mark] = useState(""),
+    [draft, stage] = useState<typeof me.days>({}),
+    [before, snapshot] = useState<typeof me.days>({}),
+    [skip, protect] = useState(true);
+  const count = Object.keys(draft).length;
+  function clear() {
+    stage({});
+    snapshot({});
+    mark("");
+    setSlots(schedule(me, date));
+  }
+  function paint(day: string) {
+    select(day);
+    if (!mode) return;
+    if (range && !anchor) {
+      mark(day);
+      return;
+    }
+    let [a, b] = [anchor || day, day].sort();
+    const next = { ...draft },
+      old = { ...before };
+    let skipped = 0;
+    for (; a <= b; a = plus(a, 1)) {
+      if (skip && Object.hasOwn(me.days, a)) {
+        skipped++;
+        continue;
+      }
+      if (!(a in draft) && Object.hasOwn(me.days, a)) old[a] = me.days[a];
+      next[a] = [null, full, [], null][mode];
+    }
+    stage(next);
+    snapshot(old);
+    mark("");
+    if (skipped) setError(skipped + "件の登録済み予定を保護しました");
+  }
   const kind = (s?: string[][] | null) =>
     !s ? 0 : !s.length ? 1 : JSON.stringify(s) === JSON.stringify(full) ? 2 : 3;
   return (
@@ -1303,6 +1349,55 @@ function Calendar({
           <ChevronRight />
         </button>
       </div>
+      <div className="choices">
+        {["個別・時間指定", "○ 終日可能", "× 終日不可", "空白・未回答"].map(
+          (v, i) => (
+            <button
+              key={v}
+              disabled={!i && !!count}
+              className={mode === i ? "active" : ""}
+              onClick={() => {
+                choose(i);
+                mark("");
+                setError("");
+              }}
+            >
+              {v}
+            </button>
+          ),
+        )}
+      </div>
+      {!!mode && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={range}
+              onChange={() => {
+                toggle(!range);
+                mark("");
+              }}
+            />
+            範囲選択
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={skip}
+              onChange={() => protect(!skip)}
+            />
+            登録済みを保護
+          </label>
+          <p>
+            {range
+              ? anchor
+                ? anchor + " からの終了日をタップ"
+                : "開始日をタップ"
+              : "日付を続けてタップ"}{" "}
+            ・ 枠付きは未保存
+          </p>
+        </>
+      )}
       <div className="calendar">
         {[..."日月火水木金土"].map((v) => (
           <b key={v}>{v}</b>
@@ -1312,12 +1407,13 @@ function Calendar({
         ))}
         {Array.from({ length: Number(plus(next, -1).slice(8)) }, (_, i) => {
           const d = plus(first, i),
-            k = kind(schedule(me, d));
+            k = kind(d in draft ? draft[d] : schedule(me, d));
           return (
             <button
               key={d}
               className={date === d ? "active" : ""}
-              onClick={() => select(d)}
+              style={d in draft ? { outline: "2px solid #efab30" } : {}}
+              onClick={() => paint(d)}
             >
               {i + 1}
               <b className={"k" + k}>{["　", "×", "○", "△"][k]}</b>
@@ -1326,74 +1422,107 @@ function Calendar({
         })}
       </div>
       <p>初期表示は平日が ×、土日・祝日・振替休日が空白です。</p>
-      <h3>{label(date)} の予定</h3>
-      <div className="choices">
-        {["未回答", "× 終日不可", "○ 終日可能", "△ 時間指定"].map((s, i) => (
-          <button
-            className={kind(slots) === i ? "active" : ""}
-            key={i}
-            onClick={() => {
-              setError("");
-              setSlots([null, [], full, [["18:00", "22:00"]]][i]);
-            }}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
-      {kind(slots) === 3 && (
+      {!!mode ? (
         <>
-          {slots!.map((x, i) => (
-            <div className="row" key={i}>
-              {x.map((v, j) => (
-                <input
-                  key={j}
-                  aria-label={j ? "終了" : "開始"}
-                  type="time"
-                  value={v}
-                  onChange={(ev) => {
+          <p>{error}</p>
+          <div className="choices">
+            <button
+              onClick={() => {
+                clear();
+                setError("");
+              }}
+            >
+              変更を取り消す
+            </button>
+            <button
+              className="gold"
+              disabled={!count}
+              onClick={() =>
+                save("batch", { changes: draft, before }, () => {
+                  clear();
+                  setSlots(date in draft ? draft[date] : schedule(me, date));
+                  setError("保存しました");
+                })
+              }
+            >
+              {count}日分を保存
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <h3>{label(date)} の予定</h3>
+          <div className="choices">
+            {["未回答", "× 終日不可", "○ 終日可能", "△ 時間指定"].map(
+              (s, i) => (
+                <button
+                  className={kind(slots) === i ? "active" : ""}
+                  key={i}
+                  onClick={() => {
                     setError("");
-                    const a = structuredClone(slots!);
-                    a[i][j] = ev.target.value;
-                    setSlots(a);
+                    setSlots([null, [], full, [["18:00", "22:00"]]][i]);
                   }}
-                />
+                >
+                  {s}
+                </button>
+              ),
+            )}
+          </div>
+          {kind(slots) === 3 && (
+            <>
+              {slots!.map((x, i) => (
+                <div className="row" key={i}>
+                  {x.map((v, j) => (
+                    <input
+                      key={j}
+                      aria-label={j ? "終了" : "開始"}
+                      type="time"
+                      value={v}
+                      onChange={(ev) => {
+                        setError("");
+                        const a = structuredClone(slots!);
+                        a[i][j] = ev.target.value;
+                        setSlots(a);
+                      }}
+                    />
+                  ))}
+                  <button
+                    onClick={() => {
+                      setError("");
+                      setSlots(slots!.filter((_, n) => n !== i));
+                    }}
+                  >
+                    削除
+                  </button>
+                </div>
               ))}
               <button
                 onClick={() => {
                   setError("");
-                  setSlots(slots!.filter((_, n) => n !== i));
+                  setSlots([...slots!, ["10:00", "12:00"]]);
                 }}
               >
-                削除
+                ＋ 時間帯を追加
               </button>
-            </div>
-          ))}
+            </>
+          )}
+          <p>{error}</p>
           <button
+            className="gold"
             onClick={() => {
-              setError("");
-              setSlots([...slots!, ["10:00", "12:00"]]);
+              try {
+                save("days", { date, slots: slots && merge(slots) }, () =>
+                  setError("保存しました"),
+                );
+              } catch {
+                setError("時間帯を確認してください");
+              }
             }}
           >
-            ＋ 時間帯を追加
+            予定を保存
           </button>
         </>
       )}
-      <p>{error}</p>
-      <button
-        className="gold"
-        onClick={() => {
-          try {
-            save("days", { date, slots: slots && merge(slots) }, () =>
-              setError("保存しました"),
-            );
-          } catch {
-            setError("時間帯を確認してください");
-          }
-        }}
-      >
-        予定を保存
-      </button>
     </section>
   );
 }

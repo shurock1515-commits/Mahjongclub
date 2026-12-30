@@ -790,3 +790,53 @@ button:disabled:not(.badge) {
     white-space: nowrap;
   }
 }
+
+.play fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.play details {
+  margin: 12px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+}
+.play summary {
+  cursor: pointer;
+  padding: 10px 0;
+  color: var(--gold);
+}
+.play .tiles {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 3px;
+  margin: 6px 0;
+}
+.play .tiles button {
+  padding: 0;
+  background: #fff4cf;
+  color: #153d36;
+  white-space: normal;
+  line-height: 1.2;
+  word-break: break-all;
+  box-shadow: 0 3px #bd9a60;
+}
+.play .tiles button:disabled {
+  opacity: 0.25;
+}
+.play .scroll {
+  overflow: auto;
+}
+.play td,
+.play th {
+  white-space: nowrap;
+  padding: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.play {
+  overflow-wrap: anywhere;
+}
+.play svg {
+  width: 100%;
+}
