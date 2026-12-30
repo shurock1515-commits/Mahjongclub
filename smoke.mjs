@@ -64,7 +64,13 @@ try {
       const pending = queue.then(() => act(i, op, args));
       queue = pending.catch(() => {});
       try {
-        await route.fulfill({ json: await pending });
+        const result = await pending;
+        if (result?.serverNow)
+          result.serverNow = new Date(
+            new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) +
+              "T12:00:00+09:00",
+          ).toISOString();
+        await route.fulfill({ json: result });
       } catch (e) {
         console.error(e.message);
         await route.fulfill({ status: 400, json: { message: e.message } });
@@ -107,8 +113,10 @@ try {
     .fill("2020-01-01T12:00");
   await a.click(".overlay .gold");
   await a.getByText(/登録しました。Brevo 受付 1/).waitFor();
+  await click(a, "履歴");
+  await click(a, "メール配信履歴");
   await a
-    .locator("article")
+    .locator("section.historyItem")
     .filter({ hasText: "配信試験" })
     .getByText(/受付 1.*失敗 1/)
     .waitFor();
@@ -151,6 +159,8 @@ try {
   await m.getByLabel(/取消理由/).fill("試験のため");
   await click(m, "管理者へ申請する");
   await m.getByText(/取消申請中です/).waitFor();
+  await click(a, "履歴");
+  await click(a, "参加取消履歴");
   await click(a, "却下");
   await click(m, "ホーム");
   await click(m, "到着を報告");
@@ -181,7 +191,40 @@ try {
   await click(a, "開催を中止");
   await a.getByLabel("中止理由").fill("施設休館");
   await click(a, "中止を確定して全員に通知");
-  await m.getByText("施設休館", { exact: false }).first().waitFor();
+  await m.locator(".hero").waitFor({ state: "detached" });
+  assert.equal(await m.getByText(/施設休館/).count(), 0);
+  await click(m, "履歴");
+  await click(m, "中止履歴");
+  await m
+    .getByText(/施設休館/)
+    .first()
+    .waitFor();
+  assert.equal(await m.getByRole("button", { name: "削除" }).count(), 0);
+  assert.equal(
+    await m.getByRole("button", { name: "メール配信履歴" }).count(),
+    0,
+  );
+  await click(a, "履歴");
+  await click(a, "中止履歴");
+  await a.screenshot({ path: "/tmp/archive.png" });
+  await click(a, "すべて選択");
+  await click(a, "選択した1件を削除");
+  await click(a, "削除を確定");
+  await a.getByText("表示する履歴はありません。").waitFor();
+  await click(a, "メンバー");
+  await click(a, "強制退出");
+  await a.screenshot({ path: "/tmp/expel.png" });
+  await click(a, "戻る");
+  await click(a, "強制退出");
+  await click(a, "強制退出を実行");
+  await m.locator("nav").waitFor({ state: "detached" });
+  await click(a, "解除");
+  await click(a, "強制退出を解除");
+  await a.getByText(/さんの強制退出を解除しました/).waitFor();
+  await m.goto(invite);
+  await m.fill("[name=name]", "参加者");
+  await click(m, "決定");
+  await m.waitForSelector("nav");
   assert.equal(await m.locator(".hero").count(), 0);
   await click(m, "カレンダー");
   await m.waitForSelector(".calendar");

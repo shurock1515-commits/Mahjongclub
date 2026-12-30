@@ -23,8 +23,9 @@ Node.js 24 と npm を使います。下記の接続設定後に npm ci、npm ru
 3. supabase/migrations/20260603000000_notifications.sql を実行。
 4. supabase/migrations/20260604000000_brevo_results.sql を実行。
 5. supabase/migrations/20260605000000_deadlines.sql を実行。
-6. 新規サークルの場合のみ、プロジェクト所有者が supabase/bootstrap.example.sql の admin@example.invalid を指定メールアドレスに置き換え、SQL Editor で実行します。実アドレスをリポジトリに保存しないでください。既存サークルに対する管理者変更には使えません。
-7. Auth でメール確認を有効にし、匿名ログインと自動確認を無効にします。指定した本人は招待リンクを使わずトップページからメール認証を完了し、サークル名と表示名を登録します。DB が auth.users の確認済みメールを照合して権利を一度だけ消費します。以降の権限は本人のユーザーIDに紐づきます。新規作成枠はプロジェクトに1つです。登録前の誤入力は SQL Editor で claimed_by is null の行だけ修正します。
+6. supabase/migrations/20260606000000_history_membership.sql を実行。締切機能まで適用済みの場合は、この1本だけを追加します。[履歴・強制退出の反映手順](HISTORY.md) を参照してください。
+7. 新規サークルの場合のみ、プロジェクト所有者が supabase/bootstrap.example.sql の admin@example.invalid を指定メールアドレスに置き換え、SQL Editor で実行します。実アドレスをリポジトリに保存しないでください。既存サークルに対する管理者変更には使えません。
+8. Auth でメール確認を有効にし、匿名ログインと自動確認を無効にします。指定した本人は招待リンクを使わずトップページからメール認証を完了し、サークル名と表示名を登録します。DB が auth.users の確認済みメールを照合して権利を一度だけ消費します。以降の権限は本人のユーザーIDに紐づきます。新規作成枠はプロジェクトに1つです。登録前の誤入力は SQL Editor で claimed_by is null の行だけ修正します。
 
 ## 使い方
 

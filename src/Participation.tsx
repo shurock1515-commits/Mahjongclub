@@ -6,7 +6,6 @@ import {
   type Match,
   type Member,
   type Limits,
-  type Room,
 } from "./core";
 const headings = {
   answer: "予定書の回答期限",
@@ -14,15 +13,6 @@ const headings = {
   cancel: "参加キャンセル期限",
 };
 const keys = Object.keys(headings) as (keyof Limits)[];
-const format = (t: string) =>
-  new Date(t).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
-const statuses = {
-  pending: "申請中",
-  approved: "承認・取消済み",
-  rejected: "却下",
-  withdrawn: "取消済み",
-  closed: "開催中止・申請終了",
-};
 function relative(delta: number) {
   if (delta <= 0) return "期限終了";
   const n = Math.ceil(delta / 1000);
@@ -245,64 +235,6 @@ export function Withdraw({
           </button>
         </form>
       )}
-    </section>
-  );
-}
-export function History({
-  room,
-  admin,
-  save,
-}: {
-  room: Room;
-  admin: boolean;
-  save: Action;
-}) {
-  const rows = room.withdrawals ?? [];
-  const cancelled = room.events.filter((e) => e.stage === "cancelled");
-  const name = (id: string) =>
-    room.members.find((m) => m.id === id)?.name ?? "メンバー";
-  if (!rows.length && !cancelled.length) return null;
-  return (
-    <section>
-      <h2>取消・中止履歴</h2>
-      {rows.map((r) => (
-        <article className="warnings" key={r.id}>
-          <b>
-            {r.date}　{name(r.member)} ・ {statuses[r.status]}
-          </b>
-          <div>受付　{format(r.requested)}</div>
-          {r.reason && <div>理由　{r.reason}</div>}
-          {r.resolved && (
-            <div>
-              処理　{format(r.resolved)}　{r.by && name(r.by)}
-            </div>
-          )}
-          {admin && r.status === "pending" && (
-            <>
-              <p>{room.events.find((e) => e.id === r.event)?.place}</p>
-              <div className="controls">
-                {["approve", "reject"].map((op, i) => (
-                  <button
-                    key={op}
-                    onClick={() => save(op, { id: r.event, request: r.id })}
-                  >
-                    {i ? "却下" : "承認"}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </article>
-      ))}
-      {cancelled.map((e) => (
-        <article className="warnings" key={e.id}>
-          <b>
-            開催中止　{e.date} {e.start}　{e.place}
-          </b>
-          <div>{e.cancelledAt && format(e.cancelledAt)}</div>
-          {e.cancelReason}
-        </article>
-      ))}
     </section>
   );
 }

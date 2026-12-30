@@ -27,6 +27,7 @@ export type Match = {
   cancelledAt?: string;
   cancelReason?: string;
   stage?:
+    | "finished"
     | "draft"
     | "plan"
     | "reserved"
@@ -53,6 +54,8 @@ export type Match = {
   history: string[];
 };
 export type Room = {
+  blocked?: { id: string; name: string; time: string }[];
+  formerNames?: Record<string, string>;
   serverNow?: string;
   withdrawals?: Withdrawal[];
   notices?: {
@@ -196,4 +199,11 @@ export function seatGroups(members: Member[], event: Match) {
 }
 export function remaining(limit: string | undefined, now: number) {
   return limit ? Date.parse(limit + ":00+09:00") - now : Infinity;
+}
+
+export function historyKind(e: Match, now: number) {
+  if (e.stage === "cancelled") return "cancelled";
+  if (e.stage === "finished" || Date.parse(stamp(e.date, e.end)) <= now)
+    return "finished";
+  return null;
 }

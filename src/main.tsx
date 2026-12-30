@@ -3,16 +3,17 @@ import {
   AllSeats,
   Counts,
   Deadlines,
-  History,
   LimitInputs,
   Withdraw,
 } from "./Participation";
 import { remaining, schedule } from "./core";
-import { MailHistory } from "./MailHistory";
+import { Archive, Membership, type Kind } from "./History";
+import { historyKind } from "./core";
 import { Countdown, stageLabel, ProposalWarnings } from "./stages";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  History,
   House,
   CalendarDays,
   ChartNoAxesColumn,
@@ -45,8 +46,22 @@ import {
   type Match,
 } from "./core";
 import "./style.css";
-const tabs = ["ホーム", "カレンダー", "日程候補", "出欠・署名", "メンバー"];
-const icons = [House, CalendarDays, ChartNoAxesColumn, ScrollText, Users];
+const tabs = [
+  "ホーム",
+  "カレンダー",
+  "日程候補",
+  "出欠・署名",
+  "メンバー",
+  "履歴",
+];
+const icons = [
+  House,
+  CalendarDays,
+  ChartNoAxesColumn,
+  ScrollText,
+  Users,
+  History,
+];
 const fmt = (t: string) =>
   new Date(t).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
 const time = (e: Match) => e.start + " 〜 " + e.end;
@@ -90,6 +105,11 @@ function App() {
     [token, setToken] = useState(""),
     [msg, setMessage] = useState(""),
     [day, setDay] = useState(today());
+  const [category, setCategory] = useState<Kind>("finished");
+  function archive(kind: Kind) {
+    setCategory(kind);
+    go(7);
+  }
   function go(n: number) {
     setPage(n);
     setModal("");
@@ -125,6 +145,12 @@ function App() {
         const r = await action("read");
         const allowed = !r && (await action("eligible"));
         if (active) {
+          if (!r) {
+            setModal("");
+            setToken("");
+            setDraft({});
+            setFeedback("");
+          }
           setEligible(allowed);
           setRoom(r);
         }
@@ -136,12 +162,17 @@ function App() {
       }
     }
     if (!busy) refresh();
+    const focus = () => {
+      if (!busy) refresh();
+    };
+    window.addEventListener("focus", focus);
     const t = setInterval(() => {
       if (!busy) refresh();
       setDay(today());
     }, 8000);
     return () => {
       active = false;
+      window.removeEventListener("focus", focus);
       clearInterval(t);
     };
   }, [uid, busy]);
@@ -158,10 +189,12 @@ function App() {
     return () => clearInterval(timer);
   }, [room?.serverNow]);
   const events = [...(room?.events || [])]
-    .filter((x) => x.stage !== "cancelled")
+    .filter((x) => !historyKind(x, now))
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
-  const selectedCancelled =
-    !!id && room?.events.some((x) => x.id === id && x.stage === "cancelled");
+  const selected = room?.events.find((x) => x.id === id);
+  const pastKind = selected && historyKind(selected, now);
+  const pendingCount =
+    room?.withdrawals?.filter((x) => x.status === "pending").length ?? 0;
   const e =
     events.find((x) => x.id === id) ||
     events.find(
@@ -461,9 +494,6 @@ function App() {
       <Deadlines event={e} now={now} />
     </>
   );
-  const historyPanel = room && (
-    <History room={room} admin={admin && page === 5} save={save} />
-  );
   const withdrawal =
     e &&
     joined &&
@@ -695,31 +725,34 @@ function App() {
       )
     );
   const settings = (
-    <section>
-      <h2>
-        <Users />
-        {room?.name}
-      </h2>
-      {members.map((m, i) => (
-        <div className="person" key={i}>
-          <Art avatar ids={[i]} />
-          {m.name}
-          {m === me && "（あなた）"}
-          {m.id === room?.admin && (
-            <span>
-              <Crown />
-              管理者
-            </span>
-          )}
-        </div>
-      ))}
-      {admin && (
-        <button className="gold" onClick={() => go(5)}>
-          管理画面
-        </button>
-      )}
-      <button onClick={() => db!.auth.signOut()}>ログアウト</button>
-    </section>
+    <>
+      <section>
+        <h2>
+          <Users />
+          {room?.name}
+        </h2>
+        {members.map((m, i) => (
+          <div className="person" key={i}>
+            <Art avatar ids={[i]} />
+            {m.name}
+            {m === me && "（あなた）"}
+            {m.id === room?.admin && (
+              <span>
+                <Crown />
+                管理者
+              </span>
+            )}
+          </div>
+        ))}
+        {admin && (
+          <button className="gold" onClick={() => go(5)}>
+            管理画面
+          </button>
+        )}
+        <button onClick={() => db!.auth.signOut()}>ログアウト</button>
+      </section>
+      {room && admin && <Membership room={room} save={save} />}
+    </>
   );
   const management = admin && (
     <>
@@ -728,6 +761,10 @@ function App() {
           <Crown />
           管理画面
         </h2>
+        <button onClick={() => go(4)}>メンバー管理</button>
+        <button onClick={() => archive("withdrawals")}>
+          参加取消申請（未処理 {pendingCount}件）
+        </button>
         <button className="gold" onClick={() => go(2)}>
           日程候補から参加予定書を作成
         </button>
@@ -801,10 +838,10 @@ function App() {
       </section>
       {responses}
       {summary}
-      {historyPanel}
+
       {e && issued && roster}
       {e && issued && <AllSeats event={e} members={members} />}
-      {mail && <MailHistory busy={busy} />}
+
       <section>
         {admin && db && (
           <>
@@ -920,17 +957,21 @@ function App() {
             <span>{label(day)} ・ JST</span>
           </div>
         )}
-        {selectedCancelled
-          ? [0, 3, 5].includes(page) && (
-              <p>この対局は中止されました。中止履歴をご確認ください。</p>
-            )
-          : id &&
-            room &&
-            !events.some((x) => x.id === id) && (
-              <p>
-                指定の対局は変更済みか、存在しません。表示中の日時をご確認ください。
-              </p>
+        {room && id && page === 3 && !events.some((x) => x.id === id) && (
+          <section>
+            <p>
+              {pastKind === "cancelled"
+                ? "この対局は中止されました。"
+                : pastKind === "finished"
+                  ? "この対局は終了しました。"
+                  : "この対局は変更または整理されています。"}
+            </p>
+            {pastKind && (
+              <button onClick={() => archive(pastKind)}>履歴を見る</button>
             )}
+            <button onClick={() => setId("")}>現在の対局を表示</button>
+          </section>
+        )}
         {room === undefined ? (
           "読み込み中…"
         ) : !room ? (
@@ -942,23 +983,14 @@ function App() {
           </section>
         ) : (
           [
-            <>
-              {home || empty}
-              {historyPanel}
-            </>,
+            <>{home || empty}</>,
             <Calendar me={me!} save={save} />,
             <Candidates members={members} edit={edit} admin={admin} />,
-            selectedCancelled ? (
-              <>
-                <button onClick={() => setId("")}>現在の対局を表示</button>
-                {historyPanel}
-              </>
-            ) : (
+            id && !events.some((x) => x.id === id) ? null : (
               <>
                 {summary}
                 {pledge || empty}
                 {withdrawal}
-                {historyPanel}
               </>
             ),
             settings,
@@ -1003,12 +1035,36 @@ function App() {
                     >
                       対局を開く
                     </button>
+                  ) : room.events.some((x) => x.id === n.event) ? (
+                    <button
+                      onClick={() =>
+                        save("seen", { id: n.id }, () =>
+                          archive(
+                            historyKind(
+                              room.events.find((x) => x.id === n.event)!,
+                              now,
+                            ) ?? "finished",
+                          ),
+                        )
+                      }
+                    >
+                      履歴を見る
+                    </button>
                   ) : (
-                    <small>変更前の内容です</small>
+                    <small>変更・整理済みの対局です</small>
                   )}
                 </section>
               ))}
             </>,
+            <Archive
+              key={category}
+              room={room}
+              admin={admin}
+              save={save}
+              busy={busy}
+              now={now}
+              initial={category}
+            />,
           ][page]
         )}
         <footer>
@@ -1025,8 +1081,8 @@ function App() {
               return (
                 <button
                   key={t}
-                  className={i === page ? "active" : ""}
-                  onClick={() => go(i)}
+                  className={(i === 5 ? 7 : i) === page ? "active" : ""}
+                  onClick={() => (i === 5 ? archive("finished") : go(i))}
                 >
                   <Icon />
                   {t}
@@ -1036,7 +1092,7 @@ function App() {
           </div>
         </nav>
       )}
-      {modal && (
+      {room && modal && (
         <div className="overlay">
           <section>
             <div className="row">

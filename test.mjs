@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fixture } from "./fixture.mjs";
 import {
   conflicts,
+  historyKind,
   schedule,
   remaining,
   seatGroups,
@@ -379,6 +380,147 @@ test("締切・対象限定・取消承認・全段階中止・複数卓", async
       !(await act(2, "read")).notices.some((n) => n.id === done.createdNotice),
     );
     await assert.rejects(act(0, "remind", { id }));
+  } finally {
+    await db.close();
+  }
+});
+
+test("日本時間の終了時刻で予定から履歴に移す", () => {
+  const e = { date: "2026-12-01", end: "24:00" };
+  assert.equal(historyKind(e, Date.parse("2026-12-01T14:59:59Z")), null);
+  assert.equal(historyKind(e, Date.parse("2026-12-01T15:00:00Z")), "finished");
+  assert.equal(historyKind({ ...e, stage: "cancelled" }, 0), "cancelled");
+});
+test("強制退出と解除・招待・履歴の権限・送信予約の保全", async () => {
+  const { db, act, ids } = await fixture();
+  const target = { member: ids[1] };
+  const name = "管理者";
+  const event = {
+    date: plus(today(), 1),
+    start: "18:00",
+    end: "22:00",
+    place: "会場",
+  };
+  const reserve = async (nid) => {
+    await db.exec("reset role;set role service_role");
+    return (
+      await db.query("select mid from public.reserve_notice_mail($1,$2)", [
+        ids[0],
+        nid,
+      ])
+    ).rows.map((r) => r.mid);
+  };
+  const hide = (i, kind, ...keys) =>
+    act(i, "hide_history", { kind, ids: keys });
+  try {
+    await act(0, "create", { name, room: "A" });
+    const token = await act(0, "invite");
+    const join = { token, name: "会員" };
+    await act(1, "join", join);
+    const slots = [["18:00", "22:00"]];
+    await act(1, "days", { date: event.date, slots });
+    const plan = await act(0, "plan", event);
+    const id = plan.events[0].id;
+    await act(1, "respond", { id, answer: "参加予定" });
+    const withdrawn = await act(1, "withdraw", { id });
+    const log = withdrawn.withdrawals[0].id;
+    await assert.rejects(hide(1, "withdrawals", log));
+    await act(1, "respond", { id, answer: "参加予定" });
+    await act(0, "reserve", { id });
+    const key = (
+      await act(0, "confirm", {
+        ...event,
+        id,
+        meeting: "17:45",
+        facility: "卓",
+      })
+    ).events[0].id;
+    const issued = await act(0, "issue", { id: key });
+    const signed = await act(1, "sign", {
+      id: key,
+      name: "会員",
+      checked: true,
+    });
+    const original = signed.events[0].replies[ids[1]];
+    await assert.rejects(act(0, "kick", { member: ids[0] }));
+    await assert.rejects(act(1, "kick", target));
+    await assert.rejects(act(3, "kick", target));
+    await assert.rejects(hide(0, "finished", key));
+    await assert.rejects(hide(0, "cancelled", key));
+    assert.equal(rank(signed.members, event.date, event.date, 120)[0].count, 1);
+    const kicked = await act(0, "kick", target);
+    assert.equal(kicked.blocked[0].id, ids[1]);
+    assert.equal(kicked.members.length, 1);
+    assert.equal(rank(kicked.members, event.date, event.date, 120).length, 0);
+    assert.equal(kicked.events[0].replies[ids[1]], undefined);
+    assert.equal(kicked.events[0].plan.answers[ids[1]], undefined);
+    assert.equal(await act(1, "read"), null);
+    await assert.rejects(db.query("select club.deadlines_v5('read','{}')"));
+    for (const [op, p] of [
+      ["join", join],
+      ["release", target],
+      ["days", { date: event.date, slots }],
+      ["arrive", { id: key }],
+      ["sign", { id: key, name, checked: true }],
+      ["withdraw", { id: key }],
+      ["invite", {}],
+    ]) {
+      await assert.rejects(act(1, op, p));
+    }
+    assert.deepEqual(await reserve(issued.createdNotice), [ids[0]]);
+    const newNotice = await act(0, "plan", event);
+    assert.deepEqual(await reserve(newNotice.createdNotice), [ids[0]]);
+    await act(2, "join", { token, name: "別の会員" });
+    await assert.rejects(act(2, "release", target));
+    await act(0, "release", target);
+    assert.equal(await act(1, "read"), null);
+    await assert.rejects(act(1, "join", { ...join, token: "invalid" }));
+    const back = await act(1, "join", join);
+    assert.equal(back.members.length, 3);
+    assert.deepEqual(back.members[1].days[event.date], slots);
+    assert.deepEqual(
+      back.events.find((e) => e.id === key).replies[ids[1]],
+      original,
+    );
+    assert.deepEqual(await reserve(newNotice.createdNotice), []);
+    await assert.rejects(hide(1, "mail", issued.createdNotice));
+    await assert.rejects(hide(3, "mail", issued.createdNotice));
+    await hide(0, "mail", issued.createdNotice, newNotice.createdNotice);
+    assert.equal(
+      (await db.query("select * from public.notice_mail_results()")).rows
+        .length,
+      0,
+    );
+    assert.deepEqual(await reserve(issued.createdNotice), []);
+    await db.exec("reset role");
+    assert.equal(
+      (
+        await db.query("select member from club.mail where event=$1", [
+          issued.createdNotice,
+        ])
+      ).rows.length,
+      1,
+    );
+    await hide(0, "withdrawals", log);
+    assert.equal((await act(1, "read")).withdrawals.length, 0);
+    const cancelled = newNotice.events[0].id;
+    await act(0, "cancel", { id: cancelled, reason: "中止" });
+    await assert.rejects(hide(0, "cancelled", cancelled, key));
+    assert((await act(0, "read")).events.some((e) => e.id === cancelled));
+    await hide(0, "cancelled", cancelled);
+    await db.exec("reset role");
+    await db.query(
+      "update club.rooms set data=jsonb_set(data,'{events,1,date}',to_jsonb('2020-01-01'::text)) where id=$1",
+      [back.id],
+    );
+    await hide(0, "finished", key);
+    assert.equal((await act(2, "read")).events.length, 0);
+    await db.exec("reset role");
+    const raw = (
+      await db.query("select data from club.rooms where id=$1", [back.id])
+    ).rows[0].data;
+    assert.deepEqual(raw.events[1].replies[ids[1]], original);
+    assert.equal(raw.events[0].cancelReason, "中止");
   } finally {
     await db.close();
   }

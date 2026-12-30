@@ -338,7 +338,7 @@ nav {
   box-shadow: 0 -4px #051a17;
 }
 nav > div {
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 0;
 }
 nav button {
@@ -741,5 +741,52 @@ button:disabled:not(.badge) {
   }
   .limits b {
     font-size: 11px;
+  }
+}
+.historyTabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+.historyItem h3 {
+  margin-top: 0;
+}
+.historyItem summary {
+  color: var(--gold);
+  cursor: pointer;
+  padding: 12px 0;
+}
+.historyItem .row {
+  margin-top: 15px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.historyItem label {
+  margin: 0;
+}
+.confirmBox {
+  background: #10352f;
+  color: inherit;
+  border: 3px solid var(--gold);
+  padding: 24px;
+  max-width: min(430px, 92vw);
+  border-radius: 6px;
+  line-height: 1.8;
+}
+.confirmBox::backdrop {
+  background: #001613cc;
+}
+.confirmBox .controls {
+  justify-content: flex-end;
+}
+@media (max-width: 430px) {
+  .historyTabs button {
+    padding: 8px 3px;
+    font-size: 14px;
+  }
+  nav button {
+    font-size: 10px;
+    white-space: nowrap;
   }
 }
